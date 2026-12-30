@@ -1,0 +1,111 @@
+{
+  "summary": {
+    "datasets_tested": 4,
+    "completion_rate_pct": 100.0,
+    "avg_runtime_sec": 43.39,
+    "avg_peak_memory_mb": 3.15,
+    "avg_attribute_coverage_pct": 83.9
+  },
+  "runs": [
+    {
+      "dataset": "breast_cancer_classification.csv",
+      "status": "completed",
+      "rows": 579,
+      "cols": 31,
+      "timings_sec": {
+        "ingestion": 0.037,
+        "strategy": 4.05,
+        "cleaning": 3.448,
+        "eda": 0.22,
+        "insights": 5.714,
+        "organization": 0.008,
+        "modeling": 4.546
+      },
+      "total_time_sec": 18.032,
+      "peak_memory_mb": 9.92,
+      "cleaning_actions": 5,
+      "recoveries_triggered": 0,
+      "insights_count": 5,
+      "visualizations_count": 4,
+      "attribute_coverage_pct": 35.5,
+      "best_model": "Random Forest",
+      "best_score": "Acc 96.5% / F1 96.5%",
+      "error": null
+    },
+    {
+      "dataset": "broken_dataset.csv",
+      "status": "completed",
+      "rows": 50,
+      "cols": 4,
+      "timings_sec": {
+        "ingestion": 0.02,
+        "strategy": 13.581,
+        "cleaning": 5.543,
+        "eda": 0.055,
+        "insights": 26.524,
+        "organization": 0.002,
+        "modeling": 11.131
+      },
+      "total_time_sec": 56.857,
+      "peak_memory_mb": 0.63,
+      "cleaning_actions": 1,
+      "recoveries_triggered": 0,
+      "insights_count": 5,
+      "visualizations_count": 5,
+      "attribute_coverage_pct": 100.0,
+      "best_model": "Random Forest",
+      "best_score": "Acc 50.0% / F1 48.5%",
+      "error": null
+    },
+    {
+      "dataset": "housing_regression.csv",
+      "status": "completed",
+      "rows": 1506,
+      "cols": 8,
+      "timings_sec": {
+        "ingestion": 0.01,
+        "strategy": 9.14,
+        "cleaning": 10.786,
+        "eda": 0.093,
+        "insights": 17.827,
+        "organization": 0.002,
+        "modeling": 10.645
+      },
+      "total_time_sec": 48.504,
+      "peak_memory_mb": 1.41,
+      "cleaning_actions": 3,
+      "recoveries_triggered": 0,
+      "insights_count": 5,
+      "visualizations_count": 5,
+      "attribute_coverage_pct": 100.0,
+      "best_model": "Linear Regression",
+      "best_score": "R2 0.0716",
+      "error": null
+    },
+    {
+      "dataset": "synthetic_messy_stress.csv (Fault Test)",
+      "status": "completed",
+      "rows": 265,
+      "cols": 5,
+      "timings_sec": {
+        "ingestion": 0.029,
+        "strategy": 9.895,
+        "cleaning": 3.85,
+        "eda": 0.072,
+        "insights": 22.006,
+        "organization": 0.003,
+        "modeling": 14.313
+      },
+      "total_time_sec": 50.17,
+      "peak_memory_mb": 0.66,
+      "cleaning_actions": 4,
+      "recoveries_triggered": 0,
+      "insights_count": 5,
+      "visualizations_count": 6,
+      "attribute_coverage_pct": 100.0,
+      "best_model": "Random Forest",
+      "best_score": "Acc 64.0% / F1 56.8%",
+      "error": null
+    }
+  ]
+}

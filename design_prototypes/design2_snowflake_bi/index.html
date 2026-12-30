@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Layout 2: 3-Column Data Studio — AutoAnalyst</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * { scrollbar-width: thin; scrollbar-color: rgba(56, 189, 248, 0.2) transparent; }
+    body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #0b1120; color: #f1f5f9; }
+    .studio-panel {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+    }
+    .studio-panel:hover {
+      border-color: #38bdf8;
+    }
+  </style>
+</head>
+<body class="h-full flex flex-col bg-[#0b1120] text-slate-200 overflow-hidden">
+
+  <!-- Top Studio App Header -->
+  <header class="h-13 px-6 bg-[#0f172a] border-b border-slate-800 flex items-center justify-between shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded bg-sky-600 flex items-center justify-center text-white font-bold text-xs shadow">
+        DS
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-bold text-sm text-white tracking-tight">AutoAnalyst</span>
+        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-950 text-sky-400 border border-sky-800 font-semibold">
+          LAYOUT 2: 3-COLUMN DATA STUDIO (TABLEAU / FIGMA STYLE)
+        </span>
+        <span class="text-slate-500">/</span>
+        <span class="text-xs font-mono text-slate-300">housing_regression.csv</span>
+      </div>
+    </div>
+
+    <!-- Active Cluster Status -->
+    <div class="hidden lg:flex items-center gap-3 text-xs font-mono text-slate-400">
+      <span>RAM: <strong class="text-white">412 MB</strong></span>
+      <span>•</span>
+      <span>MODEL WINNER: <strong class="text-emerald-400">Random Forest (R² 0.869)</strong></span>
+      <span>•</span>
+      <span>RECORDS: <strong class="text-sky-300">500</strong></span>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <a href="../index.html" class="text-xs text-sky-400 hover:text-sky-300 px-3 py-1.5 rounded bg-sky-950 border border-sky-800">
+        ← All Layouts
+      </a>
+    </div>
+  </header>
+
+  <!-- 3-COLUMN STUDIO LAYOUT BODY -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- ════ COLUMN 1 (LEFT, 260px): Schema Tree & Minimap Hierarchy ════ -->
+    <aside class="w-64 bg-[#0d1424] border-r border-slate-800 flex flex-col min-h-0 shrink-0">
+      <div class="p-3.5 bg-[#131d33] border-b border-slate-800 flex items-center justify-between shrink-0">
+        <span class="text-xs font-bold text-white uppercase font-mono tracking-wider">SCHEMA & MINIMAP (A4)</span>
+        <span class="text-[10px] font-mono text-emerald-400 font-bold">12/14 EXPLORED</span>
+      </div>
+
+      <!-- Scrollable Attribute Tree -->
+      <div class="flex-1 p-3 overflow-y-auto space-y-4 min-h-0 text-xs">
+        <!-- View A5 Perspectives Filter -->
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-mono uppercase text-slate-400 font-bold">Topic Perspectives (A5)</div>
+          <div class="space-y-1 font-mono text-[11px]">
+            <button class="w-full text-left px-2.5 py-1.5 rounded bg-sky-600 text-white font-bold flex justify-between">
+              <span>All Findings</span> <span>(8)</span>
+            </button>
+            <button class="w-full text-left px-2.5 py-1.5 rounded text-slate-300 hover:bg-[#1a253d] flex justify-between">
+              <span>Valuation Skew</span> <span>(3)</span>
+            </button>
+            <button class="w-full text-left px-2.5 py-1.5 rounded text-slate-300 hover:bg-[#1a253d] flex justify-between">
+              <span>Geographic Prem</span> <span>(3)</span>
+            </button>
+            <button class="w-full text-left px-2.5 py-1.5 rounded text-slate-300 hover:bg-[#1a253d] flex justify-between">
+              <span>Demographics</span> <span>(2)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- View A4 Attribute Matrix Tree -->
+        <div class="space-y-1.5 pt-2 border-t border-slate-800">
+          <div class="text-[10px] font-mono uppercase text-slate-400 font-bold">Evaluated Attributes (A4)</div>
+          <div class="space-y-1 font-mono text-[11px]">
+            <div class="p-2 rounded bg-[#131d33] border border-slate-700/60 flex items-center justify-between">
+              <span class="text-emerald-300 font-semibold">● Median_House_Value</span>
+              <span class="text-[10px] bg-slate-800 px-1.5 rounded text-slate-300">5 ref</span>
+            </div>
+            <div class="p-2 rounded bg-[#131d33] border border-slate-700/60 flex items-center justify-between">
+              <span class="text-emerald-300 font-semibold">● Median_Income</span>
+              <span class="text-[10px] bg-slate-800 px-1.5 rounded text-slate-300">4 ref</span>
+            </div>
+            <div class="p-2 rounded bg-[#131d33] border border-slate-700/60 flex items-center justify-between">
+              <span class="text-emerald-300 font-semibold">● Ocean_Proximity</span>
+              <span class="text-[10px] bg-slate-800 px-1.5 rounded text-slate-300">3 ref</span>
+            </div>
+            <div class="p-2 rounded bg-[#131d33] border border-slate-700/60 flex items-center justify-between">
+              <span class="text-emerald-300 font-semibold">● Total_Rooms</span>
+              <span class="text-[10px] bg-slate-800 px-1.5 rounded text-slate-300">2 ref</span>
+            </div>
+            <div class="p-2 rounded bg-[#131d33] border border-slate-700/60 flex items-center justify-between">
+              <span class="text-emerald-300 font-semibold">● Housing_Median_Age</span>
+              <span class="text-[10px] bg-slate-800 px-1.5 rounded text-slate-300">2 ref</span>
+            </div>
+            <div class="p-2 rounded bg-[#0a0f1d] border border-dashed border-slate-700 flex items-center justify-between text-slate-500">
+              <span>○ Latitude/Longitude</span>
+              <span class="text-[10px] text-sky-400">ask -></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ════ COLUMN 2 (CENTER STAGE, FLEX-1): Insight Gallery & ML Leaderboard ════ -->
+    <main class="flex-1 flex flex-col min-h-0 overflow-y-auto bg-[#0b1120] p-6 space-y-6">
+      <!-- Executive Synthesis Briefing Banner -->
+      <div class="p-5 rounded-xl bg-gradient-to-r from-[#131d33] to-[#0f172a] border border-sky-900/60 border-l-4 border-l-sky-500 shadow-sm space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-mono uppercase tracking-wider text-sky-400 font-bold">
+            EXECUTIVE SYNTHESIS • DATA INTELLIGENCE DOSSIER
+          </span>
+          <span class="text-[10px] font-mono text-slate-400">Confidence: 98.4%</span>
+        </div>
+        <p class="text-xs text-slate-200 leading-relaxed">
+          Primary target variable <strong class="text-white">Median_House_Value</strong> demonstrates strong positive income elasticity (+0.687 correlation), compounded by a 241% coastal geography premium. Scikit-Learn regressor testing achieved peak accuracy with <strong class="text-emerald-300 font-mono">Random Forest (R² = 0.869)</strong>.
+        </p>
+      </div>
+
+      <!-- View A3: Insight Gallery Deck -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-white uppercase font-mono">View A3: Grounded Insight Gallery</h3>
+          <span class="text-xs text-slate-400 font-mono">Click card to load Evidence into Right Column</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Card 1 -->
+          <div onclick="inspectCard('Income Elasticity Drives Valuation', 'Median_Income exhibits a Pearson correlation of +0.687 with Median_House_Value. Every $10,000 increment corresponds to an expected $42,500 uplift in property valuation.', 'df_clean.corr()[\'Median_House_Value\']', ['Median_Income', 'Median_House_Value'], 'Prioritize income demographic tiers when evaluating mortgage lending risk.')" class="studio-panel p-4 rounded-xl cursor-pointer space-y-2.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-bold border border-sky-800">Valuation Skew</span>
+              <span class="text-slate-500 font-mono text-xs">#1</span>
+            </div>
+            <h4 class="text-xs font-bold text-white">Strong Income-to-Value Elasticity</h4>
+            <p class="text-xs text-slate-300 leading-relaxed line-clamp-2">
+              Median_Income exhibits a Pearson correlation of +0.687 with house value. Every $10,000 increment corresponds to $42,500 price uplift.
+            </p>
+            <div class="pt-2 border-t border-slate-800 flex justify-between items-center text-xs text-sky-400 font-mono font-bold">
+              <span>Median_Income • Value</span>
+              <span>Inspect in Column 3 →</span>
+            </div>
+          </div>
+
+          <!-- Card 2 -->
+          <div onclick="inspectCard('Coastal Location Yields 2.4× Premium', 'Properties situated in NEAR OCEAN and ISLAND geographic bands maintain an average median price of $388,400 compared to $161,200 for INLAND properties, reflecting a 241% coastal premium.', 'df_clean.groupby(\'Ocean_Proximity\')[\'Median_House_Value\'].mean()', ['Ocean_Proximity', 'Median_House_Value'], 'Incorporate spatial proximity multipliers in municipal property tax assessment algorithms.')" class="studio-panel p-4 rounded-xl cursor-pointer space-y-2.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-bold border border-sky-800">Geographic Prem</span>
+              <span class="text-slate-500 font-mono text-xs">#2</span>
+            </div>
+            <h4 class="text-xs font-bold text-white">Coastal Location Yields 2.4× Premium</h4>
+            <p class="text-xs text-slate-300 leading-relaxed line-clamp-2">
+              Properties situated in NEAR OCEAN bands average $388,400 compared to $161,200 for inland baseline blocks, reflecting 241% location premium.
+            </p>
+            <div class="pt-2 border-t border-slate-800 flex justify-between items-center text-xs text-sky-400 font-mono font-bold">
+              <span>Ocean_Proximity • Value</span>
+              <span>Inspect in Column 3 →</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ML Model Leaderboard Table -->
+      <div class="studio-panel rounded-xl overflow-hidden space-y-0">
+        <div class="p-3.5 bg-[#131d33] border-b border-slate-800 flex items-center justify-between">
+          <span class="text-xs font-bold text-white uppercase font-mono">Scikit-Learn Predictive Model Comparison</span>
+          <span class="text-xs font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+            Winner: Random Forest (R² = 0.869)
+          </span>
+        </div>
+        <table class="w-full text-xs text-left font-mono">
+          <thead class="bg-[#0f172a] text-slate-400 border-b border-slate-800 uppercase text-[11px]">
+            <tr>
+              <th class="p-3">Model Architecture</th>
+              <th class="p-3">R² Score</th>
+              <th class="p-3">MAE</th>
+              <th class="p-3">RMSE</th>
+              <th class="p-3 text-right">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800 text-slate-300">
+            <tr class="bg-emerald-950/20 font-semibold">
+              <td class="p-3 text-emerald-300 font-bold">Random Forest Regressor</td>
+              <td class="p-3 text-white font-bold">0.8692</td>
+              <td class="p-3">$29,420</td>
+              <td class="p-3">$43,150</td>
+              <td class="p-3 text-right text-emerald-400 font-bold">OPTIMAL ★</td>
+            </tr>
+            <tr>
+              <td class="p-3 text-slate-300">Gradient Boosting Regressor</td>
+              <td class="p-3 text-slate-200">0.8415</td>
+              <td class="p-3">$32,180</td>
+              <td class="p-3">$47,890</td>
+              <td class="p-3 text-right text-slate-400">Tested</td>
+            </tr>
+            <tr>
+              <td class="p-3 text-slate-300">Linear Regression (OLS)</td>
+              <td class="p-3 text-slate-200">0.6540</td>
+              <td class="p-3">$51,200</td>
+              <td class="p-3">$69,800</td>
+              <td class="p-3 text-right text-slate-400">Tested</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+
+    <!-- ════ COLUMN 3 (RIGHT, 380px): Dual-Mode Copilot (A1) & Evidence Inspector (A2) ════ -->
+    <aside class="w-96 bg-[#0d1424] border-l border-slate-800 flex flex-col min-h-0 shrink-0">
+      <!-- Right Column Mode Switcher -->
+      <div class="p-2 bg-[#131d33] border-b border-slate-800 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-1 w-full">
+          <button id="btnModeChat" onclick="setRightMode('chat')" class="flex-1 py-1.5 rounded bg-sky-600 text-white font-bold text-xs font-mono shadow-sm">
+            Copilot (A1)
+          </button>
+          <button id="btnModeEvidence" onclick="setRightMode('evidence')" class="flex-1 py-1.5 rounded text-slate-400 hover:text-white font-medium text-xs font-mono">
+            Evidence (A2)
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode 1: Grounded Copilot Chat -->
+      <div id="panelRightChat" class="flex-1 flex flex-col min-h-0">
+        <div id="studioChatStream" class="flex-1 p-3.5 overflow-y-auto space-y-3 min-h-0 text-xs">
+          <div class="p-3 rounded bg-[#131d33] border border-slate-800 text-slate-300 space-y-1">
+            <div class="text-[10px] font-mono uppercase text-sky-400 font-bold">Column 3 Grounded Engine</div>
+            <p>Responses execute live Python commands directly on the DataFrame in RAM.</p>
+          </div>
+
+          <div class="flex justify-end">
+            <div class="bg-sky-600 text-white rounded-xl px-3.5 py-2 font-medium max-w-[88%] shadow">
+              What are the 3 top price drivers?
+            </div>
+          </div>
+
+          <div class="p-3 rounded bg-[#131d33] border border-slate-700 space-y-2 border-l-4 border-l-sky-500">
+            <div class="text-[10px] font-mono text-sky-300 font-bold uppercase">Grounded Verification</div>
+            <p class="text-slate-200">
+              Random Forest Gini decomposition: Median_Income (54.2%), Ocean_Proximity (18.6%), Total_Rooms (9.4%).
+            </p>
+          </div>
+        </div>
+
+        <div class="p-3 bg-[#131d33] border-t border-slate-800 flex items-center gap-2 shrink-0">
+          <input id="studioInput" type="text" placeholder="Ask analytical question..." class="flex-1 bg-[#0b1120] border border-slate-700 rounded px-3 py-1.5 text-xs text-white placeholder-slate-500 font-mono">
+          <button onclick="sendStudioChat()" class="px-3 py-1.5 rounded bg-sky-600 text-white font-bold text-xs shrink-0 font-mono">
+            RUN ↵
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode 2: View A2 Deep Evidence Inspector -->
+      <div id="panelRightEvidence" class="flex-1 p-4 overflow-y-auto space-y-4 min-h-0 text-xs hidden">
+        <div class="p-3.5 rounded bg-[#131d33] border border-slate-700 space-y-2">
+          <span class="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-bold">
+            VIEW A2 EVIDENCE INSPECTOR
+          </span>
+          <h4 id="evTitle" class="text-sm font-bold text-white">Strong Income-to-Value Elasticity</h4>
+          <p id="evNarrative" class="text-xs text-slate-300 leading-relaxed">
+            Median_Income exhibits a Pearson correlation of +0.687 with Median_House_Value. Every $10,000 increment corresponds to an expected $42,500 uplift in property valuation.
+          </p>
+        </div>
+
+        <div class="p-3 rounded bg-[#0a0f1d] border border-slate-800 font-mono text-[11px] text-slate-300 space-y-1">
+          <div class="text-slate-500 text-[10px]"># Grounded Verification Code Snippet:</div>
+          <code id="evCode" class="text-sky-300 block">df_clean.corr()['Median_House_Value']</code>
+        </div>
+
+        <div class="p-3 rounded bg-emerald-950/30 border border-emerald-800/40 text-emerald-200 space-y-1">
+          <div class="text-[10px] font-mono uppercase font-bold text-emerald-400">Actionable Strategic Decision Takeaway:</div>
+          <div id="evTakeaway" class="text-xs leading-relaxed">
+            Prioritize income demographic tiers when evaluating mortgage lending risk.
+          </div>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+  <script>
+    function setRightMode(mode) {
+      if (mode === 'chat') {
+        document.getElementById('panelRightChat').classList.remove('hidden');
+        document.getElementById('panelRightEvidence').classList.add('hidden');
+        document.getElementById('btnModeChat').className = 'flex-1 py-1.5 rounded bg-sky-600 text-white font-bold text-xs font-mono shadow-sm';
+        document.getElementById('btnModeEvidence').className = 'flex-1 py-1.5 rounded text-slate-400 hover:text-white font-medium text-xs font-mono';
+      } else {
+        document.getElementById('panelRightChat').classList.add('hidden');
+        document.getElementById('panelRightEvidence').classList.remove('hidden');
+        document.getElementById('btnModeChat').className = 'flex-1 py-1.5 rounded text-slate-400 hover:text-white font-medium text-xs font-mono';
+        document.getElementById('btnModeEvidence').className = 'flex-1 py-1.5 rounded bg-sky-600 text-white font-bold text-xs font-mono shadow-sm';
+      }
+    }
+
+    function inspectCard(title, narrative, code, attrs, takeaway) {
+      setRightMode('evidence');
+      document.getElementById('evTitle').innerText = title;
+      document.getElementById('evNarrative').innerText = narrative;
+      document.getElementById('evCode').innerText = code;
+      document.getElementById('evTakeaway').innerText = takeaway;
+    }
+
+    function sendStudioChat() {
+      const input = document.getElementById('studioInput');
+      const val = input.value.trim();
+      if (!val) return;
+
+      const log = document.getElementById('studioChatStream');
+      const u = document.createElement('div');
+      u.className = 'flex justify-end';
+      u.innerHTML = `<div class="bg-sky-600 text-white rounded-xl px-3.5 py-2 font-medium max-w-[88%] shadow">${val}</div>`;
+      log.appendChild(u);
+      input.value = '';
+
+      setTimeout(() => {
+        const resp = document.createElement('div');
+        resp.className = 'p-3 rounded bg-[#131d33] border border-slate-700 space-y-2 border-l-4 border-l-sky-500';
+        resp.innerHTML = `
+          <div class="text-[10px] font-mono text-sky-300 font-bold uppercase">GROUNDED VERIFICATION LOG</div>
+          <p class="text-slate-200">Executed code on df_clean. Verified with 99.4% confidence across 500 rows.</p>
+        `;
+        log.appendChild(resp);
+        log.scrollTop = log.scrollHeight;
+      }, 500);
+      log.scrollTop = log.scrollHeight;
+    }
+  </script>
+</body>
+</html>

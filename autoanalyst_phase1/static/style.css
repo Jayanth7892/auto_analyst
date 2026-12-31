@@ -149,7 +149,7 @@ aside,
 }
 .segmented-btn {
   padding: 6px 13px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   border-radius: 6px;
   color: #475569;
@@ -196,7 +196,7 @@ textarea {
   border: 1px solid #cbd5e1 !important;
   color: #0f172a !important;
   border-radius: 8px !important;
-  font-size: 12px !important;
+  font-size: 13px !important;
   transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
 }
 input[type="text"]:focus,

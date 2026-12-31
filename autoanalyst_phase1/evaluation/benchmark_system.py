@@ -25,7 +25,8 @@ import tracemalloc
 import pandas as pd
 import numpy as np
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))      # results are saved here
+BASE_DIR = os.path.dirname(HERE)
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 os.chdir(BASE_DIR)
@@ -36,15 +37,7 @@ load_dotenv(dotenv_path=os.path.join(BASE_DIR, ".env"), override=True)
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-from ingestion import load_dataset, profile_dataset
-from cleaning import execute_cleaning_plan
-from agents.cleaning_agent import generate_agent_cleaning_plan
-from eda import compute_eda_summary
-from agents.insight_agent import generate_insights
-from agents.organization_agent import organize_insights
-from agents.strategy_agent import generate_strategy
-from modeling import run_model_comparison
-from agents.model_explanation_agent import generate_model_explanation
+from pipeline import run_pipeline
 
 
 def _create_messy_stress_csv(path: str) -> None:
@@ -87,76 +80,22 @@ def evaluate_single_dataset(filepath: str, label: str) -> dict:
     t_total_start = time.perf_counter()
 
     try:
-        # 1. Ingestion
-        t0 = time.perf_counter()
-        df = load_dataset(filepath)
-        df.columns = [str(c) for c in df.columns]
-        profile = profile_dataset(df)
-        record["timings_sec"]["ingestion"] = round(time.perf_counter() - t0, 3)
-        record["rows"] = int(profile.get("n_rows", len(df)))
-        record["cols"] = int(profile.get("n_cols", len(df.columns)))
-
-        # 2. Strategy Agent
-        t0 = time.perf_counter()
-        strategy = generate_strategy(profile)
-        target_col = strategy.get("target_column")
-        problem_type = strategy.get("problem_type")
-        models_to_run = strategy.get("models")
-        record["timings_sec"]["strategy"] = round(time.perf_counter() - t0, 3)
-
-        # 3. Cleaning Agent + Python Cleaning
-        t0 = time.perf_counter()
-        plan = generate_agent_cleaning_plan(profile)
-        df_clean, cleaning_log = execute_cleaning_plan(df, plan)
-        record["timings_sec"]["cleaning"] = round(time.perf_counter() - t0, 3)
-        actions = {k: v for k, v in cleaning_log.get("columns", {}).items() if v != "no action needed"}
-        record["cleaning_actions"] = len(actions)
-        record["recoveries_triggered"] += len(cleaning_log.get("recoveries", []))
-
-        # 4. EDA (Python)
-        t0 = time.perf_counter()
-        eda_summary = compute_eda_summary(df_clean, target_col=target_col)
-        eda_summary["target_column"] = target_col
-        eda_summary["problem_type"] = problem_type
-        record["timings_sec"]["eda"] = round(time.perf_counter() - t0, 3)
-        record["visualizations_count"] = len(eda_summary.get("visualizations", []))
-
-        # 5. Insight Agent
-        t0 = time.perf_counter()
-        insights = generate_insights(eda_summary)
-        record["timings_sec"]["insights"] = round(time.perf_counter() - t0, 3)
-        record["insights_count"] = len(insights or [])
-
-        # 6. Organization Agent (Topic Tree & Attribute Coverage Minimap)
-        t0 = time.perf_counter()
-        org = organize_insights(insights, list(df_clean.columns))
-        record["timings_sec"]["organization"] = round(time.perf_counter() - t0, 3)
-        cov = org.get("coverage_stats", {})
-        record["attribute_coverage_pct"] = float(cov.get("coverage_pct", 0.0))
-
-        # 7. Modeling + Model Explanation Agent
-        t0 = time.perf_counter()
-        if target_col and problem_type in ("classification", "regression"):
-            mod = run_model_comparison(
-                df_clean,
-                target_col=target_col,
-                problem_type=problem_type,
-                models_to_run=models_to_run,
-                test_size=0.2,
-            )
-            _ = generate_model_explanation(mod)
-            record["recoveries_triggered"] += len(mod.get("skipped_models", []))
-            best = mod.get("best_model", "N/A")
+        report = run_pipeline(filepath)
+        stages = report["stages"]
+        record["timings_sec"] = report["timings_sec"]
+        record["rows"], record["cols"] = stages["ingestion"]["n_rows"], stages["ingestion"]["n_cols"]
+        record["cleaning_actions"] = sum(v != "no action needed" for v in stages["cleaning"]["columns"].values())
+        record["recoveries_triggered"] = (len(stages["cleaning"].get("recoveries", []))
+                                          + len(stages["modeling"].get("skipped_models", [])))
+        record["insights_count"] = len(stages["insights"])
+        record["visualizations_count"] = len(stages["eda"].get("visualizations", []))
+        record["attribute_coverage_pct"] = float(stages["organization"]["coverage_stats"]["coverage_pct"])
+        best = stages["modeling"].get("best_model")
+        if best in stages["modeling"]["results"]:
+            m = stages["modeling"]["results"][best]
             record["best_model"] = best
-            if best in mod.get("results", {}):
-                m = mod["results"][best]
-                if "accuracy" in m:
-                    record["best_score"] = f"Acc {m['accuracy']*100:.1f}% / F1 {m.get('f1_score', 0)*100:.1f}%"
-                else:
-                    r2 = m.get("r2_score", m.get("r2", "N/A"))
-                    record["best_score"] = f"R2 {r2:.4f}" if isinstance(r2, (int, float)) else str(r2)
-        record["timings_sec"]["modeling"] = round(time.perf_counter() - t0, 3)
-
+            record["best_score"] = (f"Acc {m['accuracy']*100:.1f}% / F1 {m['f1_score']*100:.1f}%" if "accuracy" in m
+                                    else f"R2 {m['r2_score']:.4f}")
         record["status"] = "completed"
     except Exception as e:
         record["error"] = str(e)
@@ -207,7 +146,7 @@ def main():
     avg_cov = round(sum(r["attribute_coverage_pct"] for r in completed) / len(completed), 1) if completed else 0.0
 
     # Save JSON
-    json_out = os.path.join(BASE_DIR, "benchmark_results.json")
+    json_out = os.path.join(HERE, "benchmark_results.json")
     with open(json_out, "w", encoding="utf-8") as f:
         json.dump({
             "summary": {
@@ -251,7 +190,7 @@ def main():
             f"{t.get('organization', '-')} | {t.get('modeling', '-')} |"
         )
 
-    md_out = os.path.join(BASE_DIR, "benchmark_results.md")
+    md_out = os.path.join(HERE, "benchmark_results.md")
     with open(md_out, "w", encoding="utf-8") as f:
         f.write("\n".join(md_lines) + "\n")
 

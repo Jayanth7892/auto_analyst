@@ -11,7 +11,7 @@ import os
 import json
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llm_client import call_llm
+from core.llm_client import call_llm
 
 SYSTEM_PROMPT = """You are an ML analyst explaining model results to a
 non-technical stakeholder. You will be given a comparison of several
@@ -26,6 +26,7 @@ Write a short explanation (3-4 sentences) covering:
   in the data are non-linear")
 - If feature importances are available, mention the top 2-3 most
   influential features
+- If the input contains a WARNING, state it clearly first and do not praise the model
 - Keep it accessible — avoid jargon like "hyperparameters" or "regularization"
 
 Respond with ONLY a JSON object in exactly this shape (no other text):
@@ -42,6 +43,11 @@ def build_user_prompt(model_comparison: dict) -> str:
     lines.append("All model results:")
     for name, metrics in model_comparison["results"].items():
         lines.append(f"  - {name}: {metrics}")
+
+    if model_comparison.get("baseline"):
+        lines.append(f"\nBaseline that ignores every feature: {model_comparison['baseline']}")
+        if model_comparison.get("warning"):
+            lines.append(f"WARNING (must be mentioned): {model_comparison['warning']}")
 
     if model_comparison.get("feature_importance"):
         lines.append("\nTop features for the winning model:")
@@ -80,10 +86,10 @@ def generate_model_explanation(model_comparison: dict) -> str:
 
 
 if __name__ == "__main__":
-    from ingestion import load_dataset, profile_dataset
-    from cleaning import execute_cleaning_plan
+    from core.ingestion import load_dataset, profile_dataset
+    from core.cleaning import execute_cleaning_plan
     from agents.cleaning_agent import generate_agent_cleaning_plan
-    from modeling import run_model_comparison
+    from core.modeling import run_model_comparison
 
     df = load_dataset("data/sample_datasets/breast_cancer_classification.csv")
     profile = profile_dataset(df)

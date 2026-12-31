@@ -298,7 +298,7 @@ function App() {
   const [chatMessages, setChatMessages] = useState([
     {
       sender: 'assistant',
-      text: "Interactive Data Analyst online. All responses execute grounded code directly on df_clean. Any extracted findings dynamically sync with the Minimap and Insight Gallery."
+      text: "Hi! Ask me anything about your data in your own words. I work out the numbers from your file, and I'll save useful findings to the Insights tab."
     }
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -325,8 +325,7 @@ function App() {
         return;
       }
       setFileData(data);
-      const hasHints = data.target_hints && data.target_hints.length > 0;
-      setTargetCol(hasHints ? data.target_hints[0] : ((data.columns && data.columns[0]) || '__none__'));
+      setTargetCol('__auto__');
       setMode('exploratory');
       setStep('configure');
     } catch (err) {
@@ -344,8 +343,7 @@ function App() {
         return;
       }
       setFileData(data);
-      const hasHints = data.target_hints && data.target_hints.length > 0;
-      setTargetCol(hasHints ? data.target_hints[0] : ((data.columns && data.columns[0]) || '__none__'));
+      setTargetCol('__auto__');
       setMode(name === 'housing' ? 'predictive' : 'exploratory');
       setStep('configure');
     } catch (err) {
@@ -358,6 +356,7 @@ function App() {
     setStep('running');
     setProgressMsg('Strategy & Cleaning Agents analyzing dataset schema...');
 
+    const letAiDecide = mode === 'predictive' && targetCol === '__auto__';
     let detectedProblemType = 'classification';
     if (mode === 'exploratory') {
       detectedProblemType = 'exploratory';
@@ -371,8 +370,8 @@ function App() {
     const payload = {
       file_id: fileData.file_id,
       target_col: mode === 'exploratory' ? '__none__' : targetCol,
-      problem_type: detectedProblemType,
-      models: mode === 'exploratory' ? [] : (
+      problem_type: letAiDecide ? null : detectedProblemType,
+      models: (mode === 'exploratory' || letAiDecide) ? [] : (
         detectedProblemType === 'regression'
           ? ['Random Forest', 'Gradient Boosting', 'Decision Tree', 'Linear Regression']
           : ['Random Forest', 'Gradient Boosting', 'Decision Tree', 'Logistic Regression']
@@ -489,13 +488,10 @@ function App() {
           </div>
           <div className="flex items-center gap-2">
             <span className="font-bold text-sm tracking-tight text-slate-900">AutoAnalyst</span>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-              Enterprise v2.0
-            </span>
             {fileData && (
               <>
                 <span className="text-slate-300">/</span>
-                <span className="text-xs text-slate-600 font-mono truncate max-w-[200px]">
+                <span className="text-[13px] text-slate-600 truncate max-w-[200px]">
                   {fileData.filename}
                 </span>
               </>
@@ -505,22 +501,22 @@ function App() {
 
         {/* Pipeline Stage Indicators */}
         {fileData && step === 'workspace' && (
-          <div className="hidden lg:flex items-center gap-2 text-[11px] font-mono">
+          <div className="hidden lg:flex items-center gap-2 text-xs">
             <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Ingested
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> File read
             </span>
             <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Cleaned
             </span>
             <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> EDA Profiling
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Analysed
             </span>
             <span className="px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Insights
             </span>
             {result?.modeling && !result.modeling.skipped && (
               <span className="px-2.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal-500"></span> Scikit-Learn Models
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-500"></span> Models tested
               </span>
             )}
           </div>
@@ -529,14 +525,14 @@ function App() {
         <div className="flex items-center gap-3">
           {fileData && step !== 'upload' && (
             <>
-              <span className="text-xs font-mono text-slate-600 hidden sm:inline px-2.5 py-1 rounded bg-slate-50 border border-slate-200">
-                {(fileData.n_rows || 0).toLocaleString()} rows × {fileData.n_cols || 0} cols
+              <span className="text-[13px] text-slate-600 hidden sm:inline px-2.5 py-1 rounded bg-slate-50 border border-slate-200">
+                {(fileData.n_rows || 0).toLocaleString()} rows × {fileData.n_cols || 0} columns
               </span>
               <button
                 onClick={() => { setStep('upload'); setFileData(null); setResult(null); setJobId(null); }}
-                className="text-xs text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-300 transition-all flex items-center gap-1.5 font-medium"
+                className="text-[13px] text-slate-700 hover:text-emerald-700 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-300 transition-all flex items-center gap-1.5 font-medium"
               >
-                <Icons.Refresh /> <span>New Dataset</span>
+                <Icons.Refresh /> <span>New file</span>
               </button>
             </>
           )}
@@ -598,13 +594,13 @@ function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 py-2 px-6 text-center text-[11px] text-slate-500 bg-white flex items-center justify-between shrink-0">
+      <footer className="border-t border-slate-200 py-2 px-6 text-center text-xs text-slate-500 bg-white flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-          <span>System Ready • Code Grounding Active (df_clean in-memory)</span>
+          <span>Python calculates the numbers. AI explains them.</span>
         </div>
-        <div className="font-mono text-slate-500 hidden sm:inline">
-          IEEE TVCG 2025 Extended Architecture
+        <div className="text-slate-500 hidden sm:inline">
+          Extends InsightLens (IEEE TVCG 2025)
         </div>
       </footer>
     </div>
@@ -618,14 +614,14 @@ function HumanUploadView({ onUpload, onSample }) {
   return (
     <div className="space-y-8 my-auto">
       <div className="text-center space-y-3">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md text-xs font-mono font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-          <span>PRECISION DATA INTELLIGENCE WORKSPACE</span>
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md text-[13px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span>Numbers calculated by Python, explained by AI</span>
         </div>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900">
-          Automated Exploratory Data Analysis & Predictive Benchmarking
+          Understand your data in plain words
         </h1>
         <p className="text-sm text-slate-600 max-w-xl mx-auto leading-relaxed">
-          Upload any tabular dataset to generate grounded statistical insights, interactive visualizations, attribute coverage trees, and Scikit-Learn predictive benchmarks.
+          Upload a spreadsheet to get the main findings, charts and predictions, then ask questions about it.
         </p>
       </div>
 
@@ -652,19 +648,19 @@ function HumanUploadView({ onUpload, onSample }) {
         </div>
         <div className="space-y-1">
           <div className="text-sm font-semibold text-slate-900">
-            Click to upload or drag & drop your dataset
+            Click to choose a file, or drag it here
           </div>
-          <div className="text-xs text-slate-500">
-            Accepts CSV and Excel files (<span className="text-emerald-700 font-mono font-semibold">.csv, .xlsx</span>)
+          <div className="text-[13px] text-slate-500">
+            Accepts CSV and Excel files (<span className="text-emerald-700 font-semibold">.csv, .xlsx</span>)
           </div>
         </div>
       </div>
 
       {/* Built-in Benchmark Datasets */}
       <div className="space-y-3 max-w-xl mx-auto">
-        <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 text-center flex items-center justify-center gap-3">
+        <div className="text-xs uppercase tracking-wider text-slate-500 text-center flex items-center justify-center gap-3">
           <span className="w-10 h-px bg-slate-300"></span>
-          <span>Or explore standard benchmark datasets</span>
+          <span>Or try an example</span>
           <span className="w-10 h-px bg-slate-300"></span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -673,8 +669,8 @@ function HumanUploadView({ onUpload, onSample }) {
             className="p-3.5 rounded-xl border border-slate-200 bg-white hover:bg-emerald-50/60 hover:border-emerald-300 text-left transition-all flex items-center justify-between shadow-sm"
           >
             <div>
-              <div className="text-xs font-semibold text-slate-900">Clinical Oncology Biopsy</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Classification • 569 patient records</div>
+              <div className="text-[13px] font-semibold text-slate-900">Breast cancer tests</div>
+              <div className="text-xs text-slate-500 mt-0.5">569 patients</div>
             </div>
             <div className="text-emerald-600">
               <Icons.ChevronRight />
@@ -686,8 +682,8 @@ function HumanUploadView({ onUpload, onSample }) {
             className="p-3.5 rounded-xl border border-slate-200 bg-white hover:bg-emerald-50/60 hover:border-emerald-300 text-left transition-all flex items-center justify-between shadow-sm"
           >
             <div>
-              <div className="text-xs font-semibold text-slate-900">Real Estate Valuation Benchmark</div>
-              <div className="text-[11px] text-slate-500 mt-0.5">Regression • 500 sales records</div>
+              <div className="text-[13px] font-semibold text-slate-900">House prices</div>
+              <div className="text-xs text-slate-500 mt-0.5">500 houses</div>
             </div>
             <div className="text-emerald-600">
               <Icons.ChevronRight />
@@ -706,15 +702,15 @@ function HumanConfigureView({ fileData, mode, setMode, targetCol, setTargetCol, 
       <div>
         <button
           onClick={onBack}
-          className="text-xs text-emerald-700 hover:text-emerald-800 mb-2 inline-flex items-center gap-1.5 font-semibold transition-colors"
+          className="text-[13px] text-emerald-700 hover:text-emerald-800 mb-2 inline-flex items-center gap-1.5 font-semibold transition-colors"
         >
-          ← Choose another dataset
+          ← Choose another file
         </button>
         <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
-          Analysis Configuration
+          What do you want to do?
         </h2>
-        <p className="text-xs text-slate-600 mt-1">
-          Select analytical objective for <span className="font-semibold text-emerald-700 font-mono">{fileData?.filename || 'dataset'}</span>.
+        <p className="text-[13px] text-slate-600 mt-1">
+          Your file: <span className="font-semibold text-emerald-700">{fileData?.filename || 'dataset'}</span>
         </p>
       </div>
 
@@ -736,11 +732,11 @@ function HumanConfigureView({ fileData, mode, setMode, targetCol, setTargetCol, 
           />
           <div className="flex-1">
             <div className="text-sm font-semibold text-slate-900 flex items-center justify-between">
-              <span>Exploratory Discovery & Topic Hierarchy</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">InsightLens</span>
+              <span>Explore my data</span>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">InsightLens</span>
             </div>
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Auto-extracts units, computes statistical disparities, builds interactive charts, and constructs the Topic Canvas & Attribute Minimap.
+            <p className="text-[13px] text-slate-600 mt-1 leading-relaxed">
+              Find the main patterns, differences and problems, sorted into topics.
             </p>
           </div>
         </div>
@@ -762,40 +758,46 @@ function HumanConfigureView({ fileData, mode, setMode, targetCol, setTargetCol, 
           />
           <div className="flex-1">
             <div className="text-sm font-semibold text-slate-900 flex items-center justify-between">
-              <span>Predictive Machine Learning & Model Explanation</span>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">AutoAnalyst</span>
+              <span>Explore and predict</span>
+              <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">AutoAnalyst</span>
             </div>
-            <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-              Trains Scikit-Learn models (Random Forest, Gradient Boosting, Linear/Logistic Regression), benchmarks evaluation metrics, and extracts feature importances.
+            <p className="text-[13px] text-slate-600 mt-1 leading-relaxed">
+              Also test several machine learning models and see which one predicts best.
             </p>
 
             {mode === 'predictive' && (
               <div className="mt-3.5 pt-3 border-t border-slate-200 space-y-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-mono text-slate-600 uppercase tracking-wider font-semibold">
-                    Target Column to Predict:
+                  <label className="text-xs text-slate-600 uppercase tracking-wider font-semibold">
+                    What should it predict?
                   </label>
                   {targetCol && fileData?.column_profiles?.[targetCol] && (
-                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded font-semibold ${
+                    <span className={`text-[11px] px-2 py-0.5 rounded font-semibold ${
                       (fileData.column_profiles[targetCol].inferred_type === 'numeric' && (fileData.column_profiles[targetCol].unique_count > 15 || String(fileData.column_profiles[targetCol].dtype).includes('float')))
                         ? 'bg-teal-50 text-teal-700 border border-teal-200'
                         : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}>
                       {(fileData.column_profiles[targetCol].inferred_type === 'numeric' && (fileData.column_profiles[targetCol].unique_count > 15 || String(fileData.column_profiles[targetCol].dtype).includes('float')))
-                        ? 'Regression (Continuous)'
-                        : 'Classification (Discrete)'}
+                        ? 'Predicts a number'
+                        : 'Predicts a category'}
                     </span>
                   )}
                 </div>
                 <select
                   value={targetCol}
                   onChange={(e) => setTargetCol(e.target.value)}
-                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-[13px] text-slate-900 focus:outline-none focus:border-emerald-600"
                 >
+                  <option value="__auto__">✨ Let AI decide (Strategy Agent)</option>
                   {(fileData?.columns || []).map(c => (
                     <option key={c} value={c}>{c}</option>
                   ))}
                 </select>
+                {targetCol === '__auto__' && (
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    The Strategy Agent will choose what to predict and which models to try, and tell you why.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -804,9 +806,9 @@ function HumanConfigureView({ fileData, mode, setMode, targetCol, setTargetCol, 
 
       <button
         onClick={onRun}
-        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-sm"
+        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-[13px] transition-colors flex items-center justify-center gap-2 shadow-sm"
       >
-        <span>Initialize Analysis Workspace</span>
+        <span>Analyse my data</span>
         <Icons.ChevronRight />
       </button>
     </div>
@@ -822,9 +824,9 @@ function HumanRunningView({ message }) {
       </div>
       <div className="space-y-2">
         <h3 className="text-sm font-semibold text-slate-900">
-          Executing Data Intelligence Pipeline
+          Analysing your data
         </h3>
-        <p className="text-xs text-slate-600 font-mono bg-emerald-50/60 border border-emerald-200 rounded-lg px-3 py-1.5 inline-block max-w-sm">
+        <p className="text-[13px] text-slate-600 bg-emerald-50/60 border border-emerald-200 rounded-lg px-3 py-1.5 inline-block max-w-sm">
           {message}
         </p>
       </div>
@@ -852,7 +854,7 @@ function renderGroundedAnswer(text) {
   if (!text) return null;
   const lines = text.split('\n');
   return (
-    <div className="space-y-2 text-xs leading-relaxed">
+    <div className="space-y-2 text-[13px] leading-relaxed">
       {lines.map((line, idx) => {
         let trimmed = line.trim();
         if (!trimmed) return null;
@@ -863,21 +865,10 @@ function renderGroundedAnswer(text) {
                          (trimmed.endsWith(':') && trimmed.length < 40 && !trimmed.startsWith('-'));
 
         if (isHeader) {
-          const headerTitle = trimmed.replace(/\*\*/g, '').replace(/:$/, '');
-          const isTakeaway = headerTitle.toLowerCase().includes('takeaway') || headerTitle.toLowerCase().includes('recommendation');
-          const isEvidence = headerTitle.toLowerCase().includes('evidence') || headerTitle.toLowerCase().includes('pattern');
           return (
-            <div key={idx} className="pt-2 first:pt-0">
-              <span className={`inline-flex items-center text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded font-bold ${
-                isTakeaway
-                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                  : isEvidence
-                  ? 'bg-teal-50 text-teal-800 border border-teal-200'
-                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-              }`}>
-                {headerTitle}
-              </span>
-            </div>
+            <p key={idx} className="pt-1 font-semibold text-slate-900">
+              {trimmed.replace(/\*\*/g, '')}
+            </p>
           );
         }
 
@@ -899,6 +890,46 @@ function renderGroundedAnswer(text) {
       })}
     </div>
   );
+}
+
+// ─── HELPER: the counts behind a finding ───
+// Finds the computed statistic whose figures the finding quotes. Returns null when none clearly matches,
+// so the page never shows a calculation that belongs to another finding.
+function findCalculation(item, eda) {
+  const text = `${item.headline || ''} ${item.narrative || ''}`.replace(/(\d),(?=\d)/g, '$1');
+  const shown = (text.match(/\d+(?:\.\d+)?/g) || []).map(n => [Number(n), (n.split('.')[1] || '').length]);
+  const quotes = v => shown.some(([n, d]) => Math.abs(n - v) <= 0.5 * Math.pow(10, -d) + 1e-9 && (d > 0 || Number.isInteger(v)));
+
+  const rate = (eda.outcome_rates || []).find(r => {
+    const pcts = r.groups.map(g => g.pct);
+    return quotes(Math.max(...pcts)) && quotes(Math.min(...pcts));
+  });
+  if (rate) return {
+    title: `Share of rows with ${rate.outcome_column} = ${rate.outcome_value}, by ${rate.group_column}`,
+    rows: rate.groups.slice(0, 8).map(g => [`${rate.group_column}: ${g.value}`, `${g.count} of ${g.size} rows`, `${g.pct}%`])
+  };
+
+  const avg = (eda.group_by_insights || []).find(g => quotes(g.best_mean) && quotes(g.worst_mean));
+  if (avg) return {
+    title: `Average ${avg.numeric_column}, by ${avg.categorical_column}`,
+    rows: [[avg.best_category, 'highest average', avg.best_mean.toLocaleString()], [avg.worst_category, 'lowest average', avg.worst_mean.toLocaleString()],
+           ['All rows', 'average', avg.overall_mean.toLocaleString()]]
+  };
+
+  const empty = Object.entries(eda.missing_summary || {}).filter(([, m]) => quotes(m.pct) && quotes(m.count));
+  if (empty.length) return {
+    title: 'Empty values in your file',
+    rows: empty.map(([col, m]) => [col, `${m.count.toLocaleString()} rows empty`, `${m.pct}%`])
+  };
+
+  for (const [col, c] of Object.entries(eda.cohort_competition || {})) {
+    const hits = c.top_leaders.filter(l => quotes(l.share_pct));
+    if (hits.length >= 2) return {
+      title: `Share of rows, by ${col}`,
+      rows: hits.map(l => [l.name, `${l.count.toLocaleString()} rows`, `${l.share_pct}%`])
+    };
+  }
+  return null;
 }
 
 // ─── 4. THE COMPLETE INSIGHTLENS MULTI-VIEW WORKSPACE ───
@@ -938,6 +969,12 @@ function InsightLensMultiViewWorkspace({
   const [chartTypeOverrides, setChartTypeOverrides] = useState({});
   const [quickTargetCol, setQuickTargetCol] = useState('__auto__');
   const [quickTraining, setQuickTraining] = useState(false);
+
+  // The gallery stays hidden until the user picks a topic, a column or "All Perspectives"
+  const [showAllInsights, setShowAllInsights] = useState(false);
+  const canPick = topicTree.length > 0 || Object.keys(minimap).length > 0;
+  const galleryOpen = showAllInsights || selectedTopic || selectedAttr || !canPick;
+  const allActive = showAllInsights && !selectedTopic;
 
   const handleQuickTrain = async () => {
     if (!jobId || quickTraining) return;
@@ -1036,30 +1073,26 @@ function InsightLensMultiViewWorkspace({
               <Icons.Chat />
             </span>
             <div>
-              <div className="text-xs font-semibold text-slate-900">Interactive Data Analyst</div>
-              <div className="text-[10px] text-slate-500 font-mono">View A1 • Grounded Python Execution</div>
+              <div className="text-[13px] font-semibold text-slate-900">Ask about your data</div>
+              <div className="text-[11px] text-slate-500">Answers are calculated from your file</div>
             </div>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5 font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Live
-          </span>
         </div>
 
         {/* Quick Query Suggestions */}
-        <div className="p-2.5 border-b border-slate-200 bg-[#f8fbf9] flex items-center gap-1.5 overflow-x-auto text-xs shrink-0">
-          <span className="text-slate-500 text-[10px] font-mono uppercase pl-1 font-semibold">Ask:</span>
+        <div className="p-2.5 border-b border-slate-200 bg-[#f8fbf9] flex flex-wrap items-center gap-1.5 text-[13px] shrink-0">
           {[
-            "Show monthly or category bar chart",
-            "Show pie chart breakdown",
-            "Which features correlate strongly?",
-            "Explain distribution skew and outliers"
-          ].map((q, i) => (
+            ["Main findings", "What are the main things I should know?"],
+            ["Best model", "Which model is best for this dataset?"],
+            ["Show a pie chart", "Show me a pie chart"],
+            ["Anything unusual?", "Is anything unusual in this data?"]
+          ].map(([label, q], i) => (
             <button
               key={i}
               onClick={() => onSendChat(q)}
-              className="px-2.5 py-1 rounded bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 hover:border-emerald-300 text-[11px] whitespace-nowrap transition-colors shadow-sm"
+              className="px-2.5 py-1 rounded bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200 hover:border-emerald-300 text-xs whitespace-nowrap transition-colors shadow-sm"
             >
-              {q}
+              {label}
             </button>
           ))}
         </div>
@@ -1072,7 +1105,7 @@ function InsightLensMultiViewWorkspace({
               className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[94%] rounded-xl px-4 py-3 text-xs leading-relaxed ${
+                className={`max-w-[94%] rounded-xl px-4 py-3 text-[13px] leading-relaxed ${
                   msg.sender === 'user'
                     ? 'bg-emerald-600 text-white font-medium shadow-sm'
                     : 'bg-white text-slate-800 border border-slate-200 shadow-sm'
@@ -1088,8 +1121,8 @@ function InsightLensMultiViewWorkspace({
                 {msg.sender === 'assistant' && msg.chart && (
                   <div className="mt-3 p-3 rounded-lg bg-[#f8fbf9] border border-emerald-200 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-slate-900 truncate">{msg.chart.title}</span>
-                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      <span className="text-xs font-semibold text-slate-900 truncate">{msg.chart.title}</span>
+                      <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
                         {msg.chart.chart_type}
                       </span>
                     </div>
@@ -1099,39 +1132,24 @@ function InsightLensMultiViewWorkspace({
 
                 {/* InsightLens Integration: Extracted Insight Card */}
                 {msg.hasInsight && msg.newInsight && (
-                  <div className="mt-3 p-3 rounded-lg bg-emerald-50/70 border border-emerald-200 flex flex-col gap-1.5 transition-all hover:border-emerald-400">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold border border-emerald-200 flex items-center gap-1">
-                        <Icons.Check /> New Insight Extracted
-                      </span>
-                      <button
-                        onClick={() => {
-                          setSelectedInsight(msg.newInsight);
-                          setActiveRightView('insights');
-                        }}
-                        className="text-[11px] text-emerald-700 hover:text-emerald-900 underline font-semibold flex items-center gap-1"
-                      >
-                        <span>View in Minimap</span> →
-                      </button>
-                    </div>
-                    <div className="text-xs font-bold text-slate-900">
-                      {msg.newInsight.headline}
-                    </div>
-                    {msg.newInsight.narrative && (
-                      <div className="text-[11px] text-slate-600 line-clamp-2">
-                        {msg.newInsight.narrative}
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    onClick={() => {
+                      setSelectedInsight(msg.newInsight);
+                      setActiveRightView('insights');
+                    }}
+                    className="mt-3 text-xs text-emerald-700 hover:text-emerald-900 font-medium flex items-center gap-1"
+                  >
+                    <Icons.Check /> Saved to Insights · View
+                  </button>
                 )}
               </div>
             </div>
           ))}
           {chatLoading && (
             <div className="flex justify-start">
-              <div className="bg-white rounded-xl px-3 py-2 text-xs text-slate-600 flex items-center gap-2 border border-slate-200 shadow-sm">
+              <div className="bg-white rounded-xl px-3 py-2 text-[13px] text-slate-600 flex items-center gap-2 border border-slate-200 shadow-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping"></span>
-                <span className="font-mono text-[11px]">Executing grounded code on dataset...</span>
+                <span className="text-xs">Checking your data...</span>
               </div>
             </div>
           )}
@@ -1146,13 +1164,13 @@ function InsightLensMultiViewWorkspace({
             type="text"
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Ask a question about the dataset (e.g. correlations, charts)..."
-            className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-600"
+            placeholder="Ask anything about your data..."
+            className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-[13px] text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-600"
           />
           <button
             type="submit"
             disabled={chatLoading || !chatInput.trim()}
-            className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40 transition-colors flex items-center gap-1 shrink-0"
+            className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold disabled:opacity-40 transition-colors flex items-center gap-1 shrink-0"
           >
             <Icons.Send />
           </button>
@@ -1171,8 +1189,8 @@ function InsightLensMultiViewWorkspace({
               className={`segmented-btn ${activeRightView === 'insights' ? 'active' : ''}`}
             >
               <Icons.Gallery />
-              <span>Insight Gallery & Minimap</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span>Insights</span>
+              <span className="text-[11px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                 {insights.length}
               </span>
             </button>
@@ -1182,8 +1200,8 @@ function InsightLensMultiViewWorkspace({
               className={`segmented-btn ${activeRightView === 'charts' ? 'active' : ''}`}
             >
               <Icons.ChartBar />
-              <span>Visualizations</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <span>Charts</span>
+              <span className="text-[11px] px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                 {visualizations.length}
               </span>
             </button>
@@ -1193,12 +1211,7 @@ function InsightLensMultiViewWorkspace({
               className={`segmented-btn ${activeRightView === 'ml' ? 'active' : ''}`}
             >
               <Icons.Brain />
-              <span>ML Leaderboard</span>
-              {!modeling.skipped && modeling.best_model && (
-                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
-                  {modeling.best_model}
-                </span>
-              )}
+              <span>Predictions</span>
             </button>
 
             <button
@@ -1206,7 +1219,7 @@ function InsightLensMultiViewWorkspace({
               className={`segmented-btn ${activeRightView === 'data' ? 'active' : ''}`}
             >
               <Icons.Minimap />
-              <span>Data Profiling</span>
+              <span>Data</span>
             </button>
 
             <button
@@ -1214,30 +1227,26 @@ function InsightLensMultiViewWorkspace({
               className={`segmented-btn ${activeRightView === 'cleaning' ? 'active' : ''}`}
             >
               <Icons.FileText />
-              <span>Cleaning Audit</span>
+              <span>Cleaning</span>
             </button>
           </div>
 
-          <div className="text-[11px] font-mono text-slate-600 hidden xl:flex items-center gap-2 shrink-0">
-            <span>Coverage:</span>
-            <span className="font-semibold text-emerald-700">{coverage.explored_attributes || 0}/{coverage.total_attributes || 0} attrs ({coverage.coverage_pct || 0}%)</span>
-          </div>
         </div>
 
         {/* View Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {/* Executive Synthesis Card */}
-          {result.executive_summary && (
+          {activeRightView === 'insights' && result.executive_summary && (
             <div className="briefing-card p-5 rounded-xl">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 font-bold">
-                  Executive Briefing & Synthesis
+                <span className="text-[11px] uppercase tracking-wider text-emerald-700 font-bold">
+                  Summary
                 </span>
-                <span className="text-[10px] font-mono text-slate-500">
-                  Automated Synthesis Agent
+                <span className="text-[11px] text-slate-500">
+                  Written by the Insight Agent
                 </span>
               </div>
-              <p className="text-xs text-slate-700 leading-relaxed font-sans">
+              <p className="text-[13px] text-slate-700 leading-relaxed font-sans">
                 {result.executive_summary}
               </p>
             </div>
@@ -1249,45 +1258,46 @@ function InsightLensMultiViewWorkspace({
               {/* VIEW A5: Topic Canvas (Hierarchical Topic Tree) */}
               {topicTree && topicTree.length > 0 && (
                 <div className="p-4 rounded-xl saas-card space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
                       <Icons.TopicTree />
                       <span className="font-semibold text-slate-800 uppercase tracking-wider">
-                        Analytical Perspectives (Topic Canvas)
+                        Topics
                       </span>
                     </div>
+                    {!galleryOpen && <span className="text-slate-500">Click a topic or a column to see its findings</span>}
                     {selectedTopic && (
                       <button
                         onClick={() => setSelectedTopic(null)}
-                        className="text-emerald-700 hover:text-emerald-900 text-[11px] underline font-medium"
+                        className="text-emerald-700 hover:text-emerald-900 text-xs underline font-medium"
                       >
-                        Reset Filter
+                        Clear
                       </button>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
-                      onClick={() => setSelectedTopic(null)}
-                      className={`px-3 py-1 rounded-md text-xs font-medium transition-colors border ${
-                        !selectedTopic
+                      onClick={() => { setShowAllInsights(!allActive); setSelectedTopic(null); }}
+                      className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors border ${
+                        allActive
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                           : 'bg-white text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300'
                       }`}
                     >
-                      All Perspectives ({insights.length})
+                      All topics ({insights.length})
                     </button>
                     {topicTree.map(node => (
                       <button
                         key={node.name}
-                        onClick={() => setSelectedTopic(selectedTopic === node.name ? null : node.name)}
-                        className={`px-3 py-1 rounded-md text-xs font-medium transition-colors border flex items-center gap-1.5 ${
+                        onClick={() => { setShowAllInsights(false); setSelectedTopic(selectedTopic === node.name ? null : node.name); }}
+                        className={`px-3 py-1 rounded-md text-[13px] font-medium transition-colors border flex items-center gap-1.5 ${
                           selectedTopic === node.name
                             ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                             : 'bg-white text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300'
                         }`}
                       >
                         <span>{node.name}</span>
-                        <span className="text-[10px] opacity-80 font-mono">({node.total_count})</span>
+                        <span className="text-[11px] opacity-80">({node.total_count})</span>
                       </button>
                     ))}
                   </div>
@@ -1297,22 +1307,22 @@ function InsightLensMultiViewWorkspace({
               {/* VIEW A4: Insight Minimap (Attribute Coverage Matrix) */}
               {minimap && Object.keys(minimap).length > 0 && (
                 <div className="p-4 rounded-xl saas-card space-y-3">
-                  <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
                       <Icons.Minimap />
                       <span className="font-semibold text-slate-800 uppercase tracking-wider">
-                        Attribute Coverage Matrix (Minimap)
+                        Columns explored (Minimap)
                       </span>
-                      <span className="text-slate-500 font-mono text-[10px]">
-                        ({coverage.explored_attributes || 0}/{coverage.total_attributes || 0} Explored • {coverage.coverage_pct || 0}%)
+                      <span className="text-slate-500 text-[11px]">
+                        {coverage.explored_attributes || 0} of {coverage.total_attributes || 0} ({coverage.coverage_pct || 0}%)
                       </span>
                     </div>
                     {selectedAttr && (
                       <button
                         onClick={() => setSelectedAttr(null)}
-                        className="text-emerald-700 hover:text-emerald-900 text-[11px] underline font-medium"
+                        className="text-emerald-700 hover:text-emerald-900 text-xs underline font-medium"
                       >
-                        Clear Filter
+                        Clear
                       </button>
                     )}
                   </div>
@@ -1327,23 +1337,23 @@ function InsightLensMultiViewWorkspace({
                           key={col}
                           onClick={() => {
                             if (!isExplored) {
-                              setChatInput(`Analyze and explain the key patterns for attribute '${col}'`);
+                              setChatInput(`What are the main patterns in '${col}'?`);
                             } else {
                               setSelectedAttr(isSelected ? null : col);
                             }
                           }}
-                          className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all border flex items-center gap-1.5 ${
+                          className={`px-2.5 py-1 rounded text-xs transition-all border flex items-center gap-1.5 ${
                             isSelected
                               ? 'bg-emerald-600 border-emerald-700 text-white shadow-sm'
                               : isExplored
                               ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:border-emerald-400'
                               : 'bg-slate-50 border-dashed border-slate-300 text-slate-500 hover:border-emerald-400 hover:text-emerald-700'
                           }`}
-                          title={isExplored ? `${info.count} findings reference ${col}. Click to filter.` : `Unexplored attribute! Click to query in chat.`}
+                          title={isExplored ? `${info.count} findings use ${col}. Click to see them.` : `No findings about ${col} yet. Click to ask about it.`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white' : (isExplored ? 'bg-emerald-500' : 'bg-slate-400')}`}></span>
                           <span className="truncate max-w-[140px]">{col}</span>
-                          <span className="opacity-75 text-[10px]">({info.count})</span>
+                          <span className="opacity-75 text-[11px]">({info.count})</span>
                         </button>
                       );
                     })}
@@ -1353,29 +1363,30 @@ function InsightLensMultiViewWorkspace({
 
               {/* Active Filter Indicator */}
               {(selectedTopic || selectedAttr) && (
-                <div className="px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
+                <div className="px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-[13px] text-emerald-900 flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="text-emerald-700">Filtered By:</span>
+                    <span className="text-emerald-700">Showing:</span>
                     {selectedTopic && <span className="font-semibold text-emerald-950">Topic: {selectedTopic}</span>}
-                    {selectedAttr && <span className="font-mono text-emerald-700 font-semibold">Attr: {selectedAttr}</span>}
-                    <span className="text-emerald-700 font-mono text-[11px]">({filteredInsights.length} matching)</span>
+                    {selectedAttr && <span className="text-emerald-700 font-semibold">Column: {selectedAttr}</span>}
+                    <span className="text-emerald-700 text-xs">({filteredInsights.length})</span>
                   </div>
                   <button
                     onClick={() => { setSelectedTopic(null); setSelectedAttr(null); }}
-                    className="text-xs text-emerald-700 hover:text-emerald-950 underline font-medium"
+                    className="text-[13px] text-emerald-700 hover:text-emerald-950 underline font-medium"
                   >
-                    Reset Filter
+                    Clear
                   </button>
                 </div>
               )}
 
-              {/* VIEW A3: Insight Gallery */}
+              {/* VIEW A3: Insight Gallery (opens after a topic or column is picked) */}
+              {galleryOpen && (
               <div className="space-y-3">
-                <div className="flex items-center justify-between text-xs text-slate-600">
+                <div className="flex items-center justify-between text-[13px] text-slate-600">
                   <span className="font-semibold uppercase tracking-wider text-slate-800">
-                    Insight Gallery ({filteredInsights.length} Findings)
+                    {filteredInsights.length} {filteredInsights.length === 1 ? 'finding' : 'findings'}
                   </span>
-                  <span className="text-[11px] text-slate-500">Click any card to inspect statistical evidence</span>
+                  <span className="text-xs text-slate-500">Click a card to see how it was calculated</span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1391,18 +1402,19 @@ function InsightLensMultiViewWorkspace({
                       />
                     ))
                   ) : (
-                    <div className="col-span-2 p-8 text-center text-xs text-slate-500 saas-card space-y-2">
-                      <div>No findings match this filter combination.</div>
+                    <div className="col-span-2 p-8 text-center text-[13px] text-slate-500 saas-card space-y-2">
+                      <div>No findings match both choices.</div>
                       <button
                         onClick={() => { setSelectedTopic(null); setSelectedAttr(null); }}
-                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium"
                       >
-                        Reset All Filters
+                        Clear
                       </button>
                     </div>
                   )}
                 </div>
               </div>
+              )}
             </div>
           )}
 
@@ -1411,26 +1423,26 @@ function InsightLensMultiViewWorkspace({
             <div className="space-y-4">
               <div className="p-4 rounded-xl saas-card flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold text-slate-900">
-                    Dataset Visualizations & Interactive Charts
+                  <div className="text-[13px] font-semibold text-slate-900">
+                    Charts from your data
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Automatically generated from verified cleaned data ({visualizations.length} charts)
+                  <div className="text-xs text-slate-500">
+                    {visualizations.length} charts, drawn from numbers calculated by Python
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {[
                     { id: 'all', label: 'All' },
-                    { id: 'temporal', label: 'Monthly / Trend' },
-                    { id: 'comparison', label: 'Bar Comparisons' },
-                    { id: 'composition', label: 'Pie / Share' },
-                    { id: 'distribution', label: 'Distributions' },
-                    { id: 'correlation', label: 'Correlations' },
+                    { id: 'temporal', label: 'Over time' },
+                    { id: 'comparison', label: 'Comparisons' },
+                    { id: 'composition', label: 'Shares' },
+                    { id: 'distribution', label: 'Spread' },
+                    { id: 'correlation', label: 'Links' },
                   ].map(tab => (
                     <button
                       key={tab.id}
                       onClick={() => setChartCategoryFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                         chartCategoryFilter === tab.id
                           ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                           : 'bg-white text-slate-600 hover:text-emerald-800 border-slate-200 hover:border-emerald-300'
@@ -1455,9 +1467,9 @@ function InsightLensMultiViewWorkspace({
                         <div key={chart.id} className="p-4 rounded-xl saas-card space-y-3 flex flex-col justify-between">
                           <div className="flex items-start justify-between gap-3">
                             <div className="space-y-0.5 min-w-0">
-                              <div className="text-xs font-bold text-slate-900 truncate">{chart.title}</div>
+                              <div className="text-[13px] font-bold text-slate-900 truncate">{chart.title}</div>
                               {chart.subtitle && (
-                                <div className="text-[11px] text-slate-500 truncate">{chart.subtitle}</div>
+                                <div className="text-xs text-slate-500 truncate">{chart.subtitle}</div>
                               )}
                             </div>
 
@@ -1467,7 +1479,7 @@ function InsightLensMultiViewWorkspace({
                                   <button
                                     key={t}
                                     onClick={() => setChartTypeOverrides(prev => ({ ...prev, [chart.id]: t }))}
-                                    className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase transition-colors ${
+                                    className={`px-2 py-0.5 rounded text-[11px] uppercase transition-colors ${
                                       activeType === t
                                         ? 'bg-emerald-600 text-white shadow-sm'
                                         : 'text-slate-600 hover:text-emerald-800'
@@ -1478,7 +1490,7 @@ function InsightLensMultiViewWorkspace({
                                 ))}
                               </div>
                             ) : (
-                              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                              <span className="text-[11px] uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                                 {activeType}
                               </span>
                             )}
@@ -1489,8 +1501,8 @@ function InsightLensMultiViewWorkspace({
                           </div>
 
                           {chart.attributes && chart.attributes.length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
-                              <span className="text-slate-500">Attributes:</span>
+                            <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                              <span className="text-slate-500">Columns:</span>
                               {chart.attributes.map(a => (
                                 <span key={a} className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800">
                                   {a}
@@ -1503,8 +1515,8 @@ function InsightLensMultiViewWorkspace({
                     })}
                 </div>
               ) : (
-                <div className="p-8 text-center text-xs text-slate-500 saas-card">
-                  No visualizations match this filter category. Select "All" to view all generated charts.
+                <div className="p-8 text-center text-[13px] text-slate-500 saas-card">
+                  No charts of this type. Choose "All" to see every chart.
                 </div>
               )}
             </div>
@@ -1515,17 +1527,31 @@ function InsightLensMultiViewWorkspace({
             <div className="space-y-4">
               {!modeling.skipped && modeling.results && Object.keys(modeling.results).length > 0 ? (
                 <>
+                  {/* What is being predicted, and who chose it */}
+                  <div className="p-4 rounded-xl saas-card text-[13px] text-slate-700 leading-relaxed space-y-1">
+                    <div>
+                      Predicting <strong className="text-slate-900">{modeling.target_col}</strong>
+                      <span className="text-slate-500">
+                        {' '}· {{ agent: 'chosen by the Strategy Agent', fallback: 'chosen by a backup rule' }[result?.strategy?.decided_by] || 'chosen by you'}
+                        {modeling.train_size ? ` · trained on ${modeling.train_size} rows, tested on ${modeling.test_size}` : ''}
+                      </span>
+                    </div>
+                    {['agent', 'fallback'].includes(result?.strategy?.decided_by) && result.strategy.reasoning && (
+                      <p className="text-slate-600">{result.strategy.reasoning}</p>
+                    )}
+                  </div>
+
                   <div className="p-4 rounded-xl saas-card space-y-3">
                     <div className="flex items-center justify-between">
-                      <div className="text-xs font-semibold text-slate-900">
-                        Scikit-Learn Predictive Model Evaluation
+                      <div className="text-[13px] font-semibold text-slate-900">
+                        How well each model predicts
                       </div>
-                      <span className="px-2.5 py-0.5 rounded text-xs font-mono bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">
-                        Best Performer: {modeling.best_model}
+                      <span className="px-2.5 py-0.5 rounded text-[13px] bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">
+                        Best: {modeling.best_model}
                       </span>
                     </div>
 
-                    <div className="divide-y divide-slate-200 font-mono text-xs border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="divide-y divide-slate-200 text-[13px] border border-slate-200 rounded-lg overflow-hidden">
                       {Object.entries(modeling.results).map(([name, m]) => {
                         const isWinner = name === modeling.best_model;
                         const isClassification = m.accuracy !== undefined;
@@ -1538,8 +1564,8 @@ function InsightLensMultiViewWorkspace({
                                 {name}
                               </span>
                               {isWinner && (
-                                <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-600 text-white">
-                                  Winner ★
+                                <span className="text-[11px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                                  Best
                                 </span>
                               )}
                             </div>
@@ -1551,7 +1577,7 @@ function InsightLensMultiViewWorkspace({
                                     <span>• F1: <strong className="text-slate-900">{(m.f1_score * 100).toFixed(1)}%</strong></span>
                                   )}
                                   {m.precision !== undefined && (
-                                    <span className="hidden sm:inline">• Prec: <strong className="text-slate-800">{(m.precision * 100).toFixed(1)}%</strong></span>
+                                    <span className="hidden sm:inline">• Precision: <strong className="text-slate-800">{(m.precision * 100).toFixed(1)}%</strong></span>
                                   )}
                                 </>
                               ) : (
@@ -1572,11 +1598,18 @@ function InsightLensMultiViewWorkspace({
                     </div>
                   </div>
 
+                  {/* Honest warning when the best model is weak or the test set is tiny */}
+                  {modeling.warning && (
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[13px] text-amber-900 leading-relaxed">
+                      <strong>Use with care: </strong>{modeling.warning}
+                    </div>
+                  )}
+
                   {/* Model Comparison Chart */}
                   {mlChartSpec && (
                     <div className="p-4 rounded-xl saas-card space-y-3">
-                      <div className="text-xs font-semibold text-slate-900">
-                        Model Performance Visual Comparison
+                      <div className="text-[13px] font-semibold text-slate-900">
+                        Models side by side
                       </div>
                       <div className="p-3 rounded-lg bg-[#fbfdfc] border border-slate-200">
                         <ChartCanvas spec={mlChartSpec} height={220} />
@@ -1587,11 +1620,11 @@ function InsightLensMultiViewWorkspace({
                   {/* Model Explanation Agent Output */}
                   {modeling.explanation && (
                     <div className="p-4 rounded-xl saas-card space-y-2">
-                      <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                      <div className="text-[13px] font-semibold text-emerald-700 flex items-center gap-1.5">
                         <Icons.Brain />
-                        <span>Model Explanation Synthesis</span>
+                        <span>In simple words</span>
                       </div>
-                      <p className="text-xs text-slate-700 leading-relaxed font-sans">
+                      <p className="text-[13px] text-slate-700 leading-relaxed font-sans">
                         {modeling.explanation}
                       </p>
                     </div>
@@ -1600,17 +1633,17 @@ function InsightLensMultiViewWorkspace({
                   {/* Feature Importance Bar */}
                   {modeling.feature_importance && modeling.feature_importance.length > 0 && (
                     <div className="p-4 rounded-xl saas-card space-y-3">
-                      <div className="text-xs font-semibold text-slate-900">
-                        Top Predictive Features (Feature Importance)
+                      <div className="text-[13px] font-semibold text-slate-900">
+                        What the best model relies on most
                       </div>
                       <div className="space-y-2">
                         {modeling.feature_importance.slice(0, 6).map(([feat, imp]) => {
                           const pct = Math.round(imp * 100);
                           return (
                             <div key={feat} className="space-y-1">
-                              <div className="flex justify-between text-xs">
-                                <span className="text-slate-800 font-mono">{feat}</span>
-                                <span className="font-mono text-emerald-700 font-semibold">{(imp * 100).toFixed(1)}%</span>
+                              <div className="flex justify-between text-[13px]">
+                                <span className="text-slate-800">{feat}</span>
+                                <span className="text-emerald-700 font-semibold">{(imp * 100).toFixed(1)}%</span>
                               </div>
                               <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                                 <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${Math.min(pct, 100)}%` }}></div>
@@ -1625,18 +1658,18 @@ function InsightLensMultiViewWorkspace({
                   {/* Recovery Agent Self-Healing Notes */}
                   {modeling.skipped_models && modeling.skipped_models.length > 0 && (
                     <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-                      <div className="text-xs font-semibold text-amber-800 flex items-center gap-1.5">
+                      <div className="text-[13px] font-semibold text-amber-800 flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                        <span>Model Self-Healing Log (Recovery Agent)</span>
+                        <span>Problems fixed by the Recovery Agent</span>
                       </div>
-                      <div className="space-y-1.5 font-mono text-xs text-slate-700">
+                      <div className="space-y-1.5 text-[13px] text-slate-700">
                         {modeling.skipped_models.map((sm, smIdx) => (
                           <div key={smIdx} className="p-2.5 rounded bg-white border border-amber-200 flex flex-col gap-1">
                             <div className="flex items-center justify-between text-slate-800">
                               <span className="font-semibold text-amber-900">{sm.model}</span>
-                              <span className="text-[10px] text-amber-700">{sm.recovery_action || 'Safe Handled'}</span>
+                              <span className="text-[11px] text-amber-700">{sm.recovery_action || 'Safe Handled'}</span>
                             </div>
-                            <div className="text-[11px] text-slate-600">{sm.recovery_reason}</div>
+                            <div className="text-xs text-slate-600">{sm.recovery_reason}</div>
                           </div>
                         ))}
                       </div>
@@ -1644,30 +1677,30 @@ function InsightLensMultiViewWorkspace({
                   )}
                 </>
               ) : (
-                <div className="p-8 text-center text-xs text-slate-500 saas-card space-y-4">
+                <div className="p-8 text-center text-[13px] text-slate-500 saas-card space-y-4">
                   <div className="space-y-1.5">
-                    <div className="text-sm text-slate-900 font-semibold">Exploratory Mode Active</div>
+                    <div className="text-sm text-slate-900 font-semibold">No predictions yet</div>
                     <p className="max-w-md mx-auto text-slate-600">
-                      Predictive modeling was not configured during upload. You can train &amp; compare machine learning models right now without re-uploading:
+                      Choose a column to predict, or let AI choose one. Several models will be tested for you.
                     </p>
                   </div>
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 max-w-md mx-auto">
                     <select
                       value={quickTargetCol}
                       onChange={e => setQuickTargetCol(e.target.value)}
-                      className="w-full sm:w-auto flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                      className="w-full sm:w-auto flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-[13px] text-slate-800 focus:outline-none focus:border-emerald-600"
                     >
-                      <option value="__auto__">Auto-detect Target (Strategy Agent)</option>
+                      <option value="__auto__">Let AI decide (Strategy Agent)</option>
                       {(fileData?.columns || Object.keys(minimap)).map(col => (
-                        <option key={col} value={col}>Target: {col}</option>
+                        <option key={col} value={col}>{col}</option>
                       ))}
                     </select>
                     <button
                       onClick={handleQuickTrain}
                       disabled={quickTraining}
-                      className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-xs transition-colors shadow-sm"
+                      className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold text-[13px] transition-colors shadow-sm"
                     >
-                      {quickTraining ? 'Training Models...' : 'Train & Compare Models'}
+                      {quickTraining ? 'Testing models...' : 'Test models'}
                     </button>
                   </div>
                 </div>
@@ -1680,28 +1713,28 @@ function InsightLensMultiViewWorkspace({
             <div className="space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="metric-kpi-card">
-                  <div className="text-[11px] font-mono text-slate-500 uppercase">Total Records</div>
+                  <div className="text-xs text-slate-500 uppercase">Rows</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">
                     {(eda.n_rows || fileData.n_rows || 0).toLocaleString()}
                   </div>
                 </div>
 
                 <div className="metric-kpi-card">
-                  <div className="text-[11px] font-mono text-slate-500 uppercase">Attributes</div>
+                  <div className="text-xs text-slate-500 uppercase">Columns</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">
                     {eda.n_cols || fileData.n_cols || 0}
                   </div>
                 </div>
 
                 <div className="metric-kpi-card">
-                  <div className="text-[11px] font-mono text-slate-500 uppercase">Duplicates Purged</div>
+                  <div className="text-xs text-slate-500 uppercase">Repeated rows removed</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">
                     {cleaning.duplicates_removed || 0}
                   </div>
                 </div>
 
                 <div className="metric-kpi-card">
-                  <div className="text-[11px] font-mono text-slate-500 uppercase">Attribute Coverage</div>
+                  <div className="text-xs text-slate-500 uppercase">Columns explored</div>
                   <div className="text-xl font-bold text-emerald-600 mt-1">
                     {coverage.coverage_pct || 0}%
                   </div>
@@ -1711,19 +1744,19 @@ function InsightLensMultiViewWorkspace({
               {/* Categorical Distribution Progress Bars */}
               {eda.categorical_distributions && Object.keys(eda.categorical_distributions).length > 0 && (
                 <div className="p-4 rounded-xl saas-card space-y-3">
-                  <div className="text-xs font-semibold text-slate-900">
-                    Key Attribute Distributions
+                  <div className="text-[13px] font-semibold text-slate-900">
+                    Most common values
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {Object.entries(eda.categorical_distributions).slice(0, 4).map(([col, dist]) => (
+                    {Object.entries(eda.categorical_distributions).filter(([, d]) => Math.max(...Object.values(d)) >= 2).slice(0, 4).map(([col, dist]) => (
                       <div key={col} className="p-3 rounded-lg bg-[#f9fbfa] border border-slate-200 space-y-2">
-                        <div className="text-xs font-semibold text-slate-800 font-mono truncate">{col}</div>
+                        <div className="text-[13px] font-semibold text-slate-800 truncate">{col}</div>
                         <div className="space-y-1.5">
                           {Object.entries(dist).slice(0, 4).map(([cat, pct]) => (
                             <div key={cat} className="space-y-0.5">
-                              <div className="flex justify-between text-xs">
+                              <div className="flex justify-between text-[13px]">
                                 <span className="text-slate-600 truncate">{cat}</span>
-                                <span className="font-mono text-emerald-700 font-semibold">{pct}%</span>
+                                <span className="text-emerald-700 font-semibold">{pct}%</span>
                               </div>
                               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                                 <div className="bg-emerald-600 h-full rounded-full" style={{ width: `${Math.min(pct, 100)}%` }}></div>
@@ -1744,14 +1777,14 @@ function InsightLensMultiViewWorkspace({
             <div className="space-y-4">
               <div className="p-4 rounded-xl saas-card space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-slate-900">
-                    Data Cleaning & Regex Unit Transformations
+                  <div className="text-[13px] font-semibold text-slate-900">
+                    What was cleaned
                   </div>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    {Object.keys(cleaning.actions_taken || {}).length} Column Transformations
+                  <span className="text-xs text-slate-500">
+                    {Object.keys(cleaning.actions_taken || {}).length} columns changed
                   </span>
                 </div>
-                <div className="divide-y divide-slate-200 font-mono text-xs border border-slate-200 rounded-lg overflow-hidden">
+                <div className="divide-y divide-slate-200 text-[13px] border border-slate-200 rounded-lg overflow-hidden">
                   {cleaning.actions_taken && Object.keys(cleaning.actions_taken).length > 0 ? (
                     Object.entries(cleaning.actions_taken).map(([col, act], idx) => (
                       <div key={idx} className="p-3 bg-white flex items-start justify-between gap-4">
@@ -1760,8 +1793,8 @@ function InsightLensMultiViewWorkspace({
                       </div>
                     ))
                   ) : (
-                    <div className="p-4 text-center text-slate-500 text-xs bg-white">
-                      No transformation actions were required.
+                    <div className="p-4 text-center text-slate-500 text-[13px] bg-white">
+                      Nothing needed cleaning.
                     </div>
                   )}
                 </div>
@@ -1770,38 +1803,35 @@ function InsightLensMultiViewWorkspace({
               {/* Recovery Agent Self-Healing Audit */}
               <div className="p-4 rounded-xl saas-card space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
+                  <div className="text-[13px] font-semibold text-emerald-800 flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                    <span>Self-Healing Interventions & Resilience (Recovery Agent)</span>
+                    <span>Problems fixed by the Recovery Agent</span>
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    Agent 5 Active
-                  </span>
                 </div>
 
                 {cleaning.recoveries && cleaning.recoveries.length > 0 ? (
                   <div className="space-y-2">
                     {cleaning.recoveries.map((rec, rIdx) => (
-                      <div key={rIdx} className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5 font-mono text-xs">
+                      <div key={rIdx} className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5 text-[13px]">
                         <div className="flex items-center justify-between">
                           <span className="text-amber-900 font-semibold">{rec.column}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-100 text-amber-800 border border-amber-300">
+                          <span className="px-1.5 py-0.5 rounded text-[11px] bg-amber-100 text-amber-800 border border-amber-300">
                             Action: {rec.recovery_action}
                           </span>
                         </div>
-                        <div className="text-slate-700 text-[11px]">
-                          <strong>Trigger Error:</strong> {rec.error}
+                        <div className="text-slate-700 text-xs">
+                          <strong>Problem:</strong> {rec.error}
                         </div>
-                        <div className="text-amber-800 text-[11px]">
-                          <strong>Agent Resolution:</strong> {rec.recovery_reason}
+                        <div className="text-amber-800 text-xs">
+                          <strong>What was done:</strong> {rec.recovery_reason}
                         </div>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+                  <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-[13px] text-emerald-800 flex items-center gap-2">
                     <span className="text-emerald-600 font-bold">✓</span>
-                    <span>All transformations executed with zero unhandled pipeline exceptions. Recovery Agent monitored runtime execution without requiring intervention.</span>
+                    <span>Cleaning ran without errors, so nothing needed fixing.</span>
                   </div>
                 )}
               </div>
@@ -1817,8 +1847,8 @@ function InsightLensMultiViewWorkspace({
         <div className="fixed inset-0 z-50 modal-overlay flex items-center justify-center p-4">
           <div className="max-w-2xl w-full modal-window rounded-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <span className="text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                {selectedInsight.topic || 'Strategic Insight'}
+              <span className="text-xs uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                {selectedInsight.topic || 'Finding'}
               </span>
               <button
                 onClick={() => setSelectedInsight(null)}
@@ -1833,11 +1863,42 @@ function InsightLensMultiViewWorkspace({
             </h3>
 
             <div className="space-y-1.5">
-              <div className="text-[11px] font-mono uppercase text-slate-500 font-semibold">Grounded Finding Narrative:</div>
-              <p className="text-xs text-slate-700 leading-relaxed font-sans bg-[#f8fbf9] p-3.5 rounded-lg border border-slate-200">
+              <div className="text-xs uppercase text-slate-500 font-semibold">What we found</div>
+              <p className="text-[13px] text-slate-700 leading-relaxed font-sans bg-[#f8fbf9] p-3.5 rounded-lg border border-slate-200">
                 {selectedInsight.narrative}
               </p>
             </div>
+
+            {/* Shows that Python, not the AI, produced the numbers */}
+            {(() => {
+              const calc = findCalculation(selectedInsight, eda);
+              return (
+                <div className="space-y-1.5">
+                  <div className="text-xs uppercase text-emerald-700 font-semibold">How was this calculated?</div>
+                  <div className="text-[13px] text-slate-700 bg-white border border-emerald-200 rounded-lg p-3.5 space-y-2 leading-relaxed">
+                    {calc && (
+                      <>
+                        <div className="font-semibold text-slate-900">{calc.title}</div>
+                        <table className="w-full">
+                          <tbody>
+                            {calc.rows.map(([name, working, value]) => (
+                              <tr key={name} className="border-b border-slate-100 last:border-0">
+                                <td className="py-1.5 pr-3">{name}</td>
+                                <td className="py-1.5 pr-3 text-slate-600">{working}</td>
+                                <td className="py-1.5 text-right font-semibold text-slate-900 tabular-nums">{value}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </>
+                    )}
+                    <p className="text-slate-600">
+                      Python calculated the numbers from your {(eda.n_rows || 0).toLocaleString()} rows. AI wrote the sentence, and each number in it was checked against Python's results.
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* InsightLens View A2: Supporting Visualization Evidence (Vis) */}
             {(() => {
@@ -1845,8 +1906,8 @@ function InsightLensMultiViewWorkspace({
               if (!linkedChart) return null;
               return (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-mono uppercase text-emerald-700 font-semibold">
-                    <span>Supporting Visualization Evidence ({linkedChart.chart_type})</span>
+                  <div className="flex items-center justify-between text-xs uppercase text-emerald-700 font-semibold">
+                    <span>Chart</span>
                     <span className="text-slate-500 normal-case">{linkedChart.title}</span>
                   </div>
                   <div className="p-3 rounded-lg bg-[#fbfdfc] border border-slate-200">
@@ -1858,10 +1919,10 @@ function InsightLensMultiViewWorkspace({
 
             {selectedInsight.attributes_involved && selectedInsight.attributes_involved.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-[11px] font-mono uppercase text-slate-500 font-semibold">Data Attributes Evaluated:</div>
+                <div className="text-xs uppercase text-slate-500 font-semibold">Columns used</div>
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {selectedInsight.attributes_involved.map(attr => (
-                    <span key={attr} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-mono">
+                    <span key={attr} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[13px]">
                       {attr}
                     </span>
                   ))}
@@ -1871,8 +1932,8 @@ function InsightLensMultiViewWorkspace({
 
             {selectedInsight.takeaway && (
               <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-mono uppercase text-emerald-700 font-semibold">Strategic Decision Takeaway:</div>
-                <div className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 p-3.5 rounded-lg leading-relaxed">
+                <div className="text-xs uppercase text-emerald-700 font-semibold">What you can do</div>
+                <div className="text-[13px] text-emerald-900 bg-emerald-50 border border-emerald-200 p-3.5 rounded-lg leading-relaxed">
                   {selectedInsight.takeaway}
                 </div>
               </div>
@@ -1881,9 +1942,9 @@ function InsightLensMultiViewWorkspace({
             <div className="pt-2 flex justify-end">
               <button
                 onClick={() => setSelectedInsight(null)}
-                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-medium transition-colors"
               >
-                Close Inspector
+                Close
               </button>
             </div>
           </div>
@@ -1895,13 +1956,13 @@ function InsightLensMultiViewWorkspace({
 
 // ─── Sub-Component: Insight Gallery Card (InsightLens View A3) ───
 function InsightGalleryCard({ item, index, onSelect, onCopy, isCopied }) {
-  let topic = item.topic || "Strategic Finding";
+  let topic = item.topic || "Finding";
   let headline = item.headline || `Finding #${index + 1}`;
   let narrative = item.narrative || "";
   let takeaway = item.takeaway || "";
   let attributes = item.attributes_involved || [];
 
-  const copyString = `${headline}\n${narrative}${takeaway ? '\nStrategic Takeaway: ' + takeaway : ''}`;
+  const copyString = `${headline}\n${narrative}${takeaway ? '\nWhat you can do: ' + takeaway : ''}`;
 
   return (
     <div
@@ -1910,30 +1971,30 @@ function InsightGalleryCard({ item, index, onSelect, onCopy, isCopied }) {
     >
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
+          <span className="text-[11px] uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
             {topic}
           </span>
           <button
             onClick={(e) => { e.stopPropagation(); onCopy(copyString, index); }}
-            className="text-slate-400 hover:text-emerald-700 text-xs flex items-center gap-1 transition-colors opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-emerald-50"
+            className="text-slate-400 hover:text-emerald-700 text-[13px] flex items-center gap-1 transition-colors opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-emerald-50"
             title="Copy finding"
           >
             {isCopied ? <span className="text-emerald-600 flex items-center gap-1"><Icons.Check /> Copied</span> : <Icons.Copy />}
           </button>
         </div>
 
-        <h4 className="text-xs font-bold text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
+        <h4 className="text-[13px] font-bold text-slate-900 leading-snug group-hover:text-emerald-700 transition-colors">
           {headline}
         </h4>
 
-        <p className="text-xs text-slate-600 leading-relaxed font-sans line-clamp-3">
+        <p className="text-[13px] text-slate-600 leading-relaxed font-sans line-clamp-3">
           {narrative}
         </p>
       </div>
 
       <div className="pt-2 border-t border-slate-100 space-y-2">
         {attributes.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
             {attributes.slice(0, 3).map(a => (
               <span key={a} className="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-600 truncate max-w-[120px]">
                 {a}
@@ -1943,8 +2004,8 @@ function InsightGalleryCard({ item, index, onSelect, onCopy, isCopied }) {
           </div>
         )}
 
-        <div className="flex items-center justify-between text-xs text-emerald-700 font-semibold group-hover:text-emerald-800 transition-colors">
-          <span>Inspect Evidence</span>
+        <div className="flex items-center justify-between text-[13px] text-emerald-700 font-semibold group-hover:text-emerald-800 transition-colors">
+          <span>How was this calculated?</span>
           <Icons.ChevronRight />
         </div>
       </div>
@@ -1968,15 +2029,15 @@ class ErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="p-8 max-w-lg mx-auto my-16 text-center text-slate-700 bg-white border border-slate-200 rounded-xl shadow-sm space-y-3">
-          <h2 className="text-sm font-semibold text-slate-900">Interface Issue Encountered</h2>
-          <p className="text-xs font-mono text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200 text-left overflow-x-auto">
+          <h2 className="text-sm font-semibold text-slate-900">Something went wrong on this page</h2>
+          <p className="text-[13px] text-rose-600 bg-rose-50 p-2.5 rounded border border-rose-200 text-left overflow-x-auto">
             {String(this.state.error?.message || this.state.error)}
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+            className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-semibold"
           >
-            Reload Interface
+            Reload
           </button>
         </div>
       );

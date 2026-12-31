@@ -29,20 +29,24 @@ if hasattr(sys.stdout, "reconfigure"):
 
 from flask import Flask, request, jsonify, send_from_directory
 from flask_cors import CORS
+from werkzeug.utils import secure_filename
 
-from ingestion import load_dataset, profile_dataset
-from cleaning import execute_cleaning_plan
+from core.ingestion import load_dataset, profile_dataset
+from core.cleaning import execute_cleaning_plan, observed_values
 from agents.cleaning_agent import generate_agent_cleaning_plan
-from eda import compute_eda_summary
+from core.eda import compute_eda_summary
 from agents.insight_agent import generate_insights
 from agents.organization_agent import organize_insights
-from modeling import (
+from core.modeling import (
     run_model_comparison, train_single_model,
     CLASSIFICATION_MODELS, REGRESSION_MODELS,
 )
 from agents.model_explanation_agent import generate_model_explanation
 from agents.strategy_agent import generate_strategy
-from llm_client import call_llm
+from core.llm_client import LLMRateLimitError, call_llm
+from core.column_utils import infer_problem_type
+from core.grounding import find_ungrounded, find_wrong_ratios
+from core.safe_eval import columns_tested, match_values, safe_eval
 
 app = Flask(__name__, static_folder=os.path.join(BASE_DIR, "static"), static_url_path="/static")
 app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
@@ -102,7 +106,7 @@ def preview_file():
         return jsonify({"error": "Empty filename"}), 400
 
     file_id = uuid.uuid4().hex[:12]
-    safe_name = file_id + "_" + file.filename
+    safe_name = file_id + "_" + (secure_filename(file.filename) or "upload.csv")
     filepath = os.path.join(UPLOAD_FOLDER, safe_name)
     file.save(filepath)
 
@@ -206,6 +210,8 @@ def run_pipeline():
         return jsonify({"error": "File not found. Please upload again."}), 400
 
     target_col = data.get("target_col") or None
+    if target_col == "__auto__":
+        target_col = None       # user left it open: the Strategy Agent decides
     problem_type = data.get("problem_type") or None
     models_to_run = data.get("models") or None
     test_size = data.get("test_size", 0.2)
@@ -277,12 +283,20 @@ def run_pipeline_job(job_id, filepath, target_col=None, problem_type=None,
                 "narration": "Exploratory analysis selected: No prediction target needed. The pipeline will focus on deep statistical insights, data quality, and group comparisons."})
         elif target_col is None or problem_type is None:
             strategy = generate_strategy(profile)
-            target_col = target_col or strategy["target_column"]
-            problem_type = problem_type or strategy["problem_type"]
-            if not models_to_run:
-                models_to_run = strategy.get("models", [])
+            user_target = target_col
+            target_col = user_target or strategy["target_column"]
+            # The agent judged its own target; a user's different target is checked from its values.
+            problem_type = infer_problem_type(
+                df[target_col], problem_type or (strategy["problem_type"] if target_col == strategy["target_column"] else None))
+            if not models_to_run and target_col == strategy["target_column"]:
+                swap = ({"Logistic Regression": "Linear Regression"} if problem_type == "regression"
+                        else {"Linear Regression": "Logistic Regression"})
+                models_to_run = [swap.get(m, m) for m in strategy.get("models", [])]
+            test_size = round(1 - strategy.get("train_test_split", 0.8), 2)
             strategy_result = {
                 "mode": "auto",
+                "decided_by": "user" if user_target else strategy.get("decided_by"),
+                "test_size": test_size,
                 "target_column": target_col,
                 "problem_type": problem_type,
                 "models": models_to_run,
@@ -298,20 +312,12 @@ def run_pipeline_job(job_id, filepath, target_col=None, problem_type=None,
         else:
             # Auto-align problem_type if continuous/categorical mismatch
             if target_col and target_col in df.columns:
-                target_s = df[target_col].dropna()
-                is_num = pd.api.types.is_numeric_dtype(target_s)
-                n_unq = target_s.nunique()
-                is_flt = pd.api.types.is_float_dtype(target_s)
-                if is_num and (is_flt or n_unq > 20):
-                    if problem_type != "regression":
-                        print(f"[Strategy Alignment] Target '{target_col}' has continuous values ({n_unq} unique). Auto-aligning problem_type to 'regression'.")
-                        problem_type = "regression"
-                        models_to_run = [m if m != "Logistic Regression" else "Linear Regression" for m in (models_to_run or [])]
-                elif not is_num or n_unq <= 10:
-                    if problem_type != "classification":
-                        print(f"[Strategy Alignment] Target '{target_col}' has discrete classes ({n_unq} unique). Auto-aligning problem_type to 'classification'.")
-                        problem_type = "classification"
-                        models_to_run = [m if m != "Linear Regression" else "Logistic Regression" for m in (models_to_run or [])]
+                aligned = infer_problem_type(df[target_col], problem_type)
+                if aligned != problem_type:
+                    print(f"[Strategy Alignment] Target '{target_col}' does not fit '{problem_type}'. Using '{aligned}'.")
+                    problem_type = aligned
+                    swap = {"Logistic Regression": "Linear Regression"} if aligned == "regression" else {"Linear Regression": "Logistic Regression"}
+                    models_to_run = [swap.get(m, m) for m in (models_to_run or [])]
 
             strategy_result = {
                 "mode": "manual",
@@ -330,8 +336,10 @@ def run_pipeline_job(job_id, filepath, target_col=None, problem_type=None,
             "message": "AI Cleaning Agent working...",
             "narration": "The Cleaning Agent is analyzing each column for missing values, duplicates, and data quality issues, then deciding the best fix for each..."})
         plan = generate_agent_cleaning_plan(profile)
-        df_clean, cleaning_log = execute_cleaning_plan(df, plan)
+        df_clean, cleaning_log = execute_cleaning_plan(df, plan, target_col=target_col)
         job["df_clean"] = df_clean
+        job["imputed_rows"] = cleaning_log["imputed_rows"]
+        job["df_facts"] = observed_values(df_clean, cleaning_log)
         job["target_col"] = target_col
         job["problem_type"] = problem_type
         job["test_size"] = test_size
@@ -354,7 +362,7 @@ def run_pipeline_job(job_id, filepath, target_col=None, problem_type=None,
         job["progress"].append({"stage": "eda", "status": "running",
             "message": "Computing statistical analysis...",
             "narration": "Computing correlations, outlier detection, distribution analysis, and feature relationships..."})
-        eda_summary = compute_eda_summary(df_clean, target_col=target_col)
+        eda_summary = compute_eda_summary(job["df_facts"], target_col=target_col, raw_missing=cleaning_log["missing_before"])
         # Pass target & problem type so Insight Agent knows context
         eda_summary["target_column"] = target_col
         eda_summary["problem_type"] = problem_type
@@ -375,7 +383,7 @@ def run_pipeline_job(job_id, filepath, target_col=None, problem_type=None,
 
         # Stage 5.1: Insight Organization Agent (InsightLens Base Paper Extension)
         # Organizes extracted insights into Topic Tree Hierarchy & Attribute Coverage Minimap
-        organization = organize_insights(insights, list(df_clean.columns))
+        organization = organize_insights(insights, list(df_clean.columns), use_llm=True)
         job["result"]["organization"] = organization
 
         if eda_summary.get("executive_summary"):
@@ -471,10 +479,17 @@ def download_report(job_id):
 
 
 def _infer_problem_type(df_clean, target_col):
-    s = df_clean[target_col].dropna()
-    if pd.api.types.is_numeric_dtype(s) and (s.nunique() > 15 or pd.api.types.is_float_dtype(s)):
-        return "regression"
-    return "classification"
+    return infer_problem_type(df_clean[target_col])
+
+
+def _training_frame(job, target_col):
+    """Cleaned data with filled-in TARGET values blanked again, so models never learn invented answers."""
+    df = job["df_clean"]
+    rows = (job.get("imputed_rows") or {}).get(target_col)
+    if rows:
+        df = df.copy()
+        df.loc[df.index.intersection(rows), target_col] = np.nan
+    return df
 
 
 def _run_full_modeling_for_job(job, target_col=None, problem_type=None, models_to_run=None):
@@ -483,9 +498,13 @@ def _run_full_modeling_for_job(job, target_col=None, problem_type=None, models_t
     if df_clean is None or df_clean.empty:
         raise ValueError("Cleaned dataset is no longer in memory.")
 
+    test_size = job.get("test_size", 0.2)
+    strategy = {}
     if not target_col or target_col == "__auto__":
-        profile = profile_dataset(df_clean)
+        # Judge the values as uploaded, not the ones cleaning filled in
+        profile = profile_dataset(job.get("df_facts", df_clean))
         strategy = generate_strategy(profile)
+        test_size = round(1 - strategy.get("train_test_split", 0.8), 2)
         target_col = strategy.get("target_column")
         problem_type = problem_type or strategy.get("problem_type")
         models_to_run = models_to_run or strategy.get("models")
@@ -505,9 +524,8 @@ def _run_full_modeling_for_job(job, target_col=None, problem_type=None, models_t
             else ["Random Forest", "Gradient Boosting", "Decision Tree", "Logistic Regression"]
         )
 
-    test_size = job.get("test_size", 0.2)
     model_comparison = run_model_comparison(
-        df_clean,
+        _training_frame(job, target_col),
         target_col=target_col,
         problem_type=problem_type,
         models_to_run=models_to_run,
@@ -519,10 +537,13 @@ def _run_full_modeling_for_job(job, target_col=None, problem_type=None, models_t
 
     job["target_col"] = target_col
     job["problem_type"] = problem_type
+    job["test_size"] = test_size
     job["result"]["modeling"] = model_comparison
     job["result"]["strategy"] = {
-        **(job["result"].get("strategy") or {}),
         "mode": "on_demand",
+        "decided_by": strategy.get("decided_by", "user"),
+        "reasoning": strategy.get("reasoning", ""),
+        "test_size": test_size,
         "target_column": target_col,
         "problem_type": problem_type,
         "models": models_to_run,
@@ -605,6 +626,14 @@ def _check_and_train_requested_models(question, df_clean, target_col, problem_ty
                         if "results" not in result["modeling"]:
                             result["modeling"]["results"] = {}
                         result["modeling"]["results"][m_name] = m_metrics
+                        metric = "f1_score" if problem_type == "classification" else "r2_score"
+                        best = result["modeling"].get("best_model")
+                        if m_metrics.get(metric, -9) > result["modeling"]["results"].get(best, {}).get(metric, -9):
+                            result["modeling"].update({
+                                "best_model": m_name, "feature_importance": res.get("feature_importance"),
+                                "explanation": "{} was trained on request and now scores best ({} = {}).".format(
+                                    m_name, metric, m_metrics[metric]),
+                            })
                         evaluated_lower.append(m_name.lower())
 
                         computed_notes.append(
@@ -712,59 +741,172 @@ def _find_query_entity_stats(question, df_clean):
         return None
 
 
-def _check_and_execute_data_calculation(question, df_clean):
+def _describe_columns(cols, df_clean):
+    """Short plain facts about a column, for explaining what it means (not for analysing it)."""
+    lines = []
+    for col in cols:
+        s = df_clean[col].dropna()
+        if pd.api.types.is_numeric_dtype(s) and s.nunique() > 10:
+            values = "numbers from {:g} to {:g}".format(s.min(), s.max()) if len(s) else "no values"
+        else:
+            values = "values such as " + ", ".join(str(v)[:40] for v in sorted(s.unique(), key=str)[:10])
+        lines.append("  - '{}': {}".format(col, values))
+    return "COLUMN THE USER IS TALKING ABOUT:\n" + "\n".join(lines)
+
+
+def _plan_chat_answer(question, df_clean, history, modeling, column_notes):
     """
-    If the user asks a specific data calculation, comparison, or breakdown (e.g. market share
-    of A vs B, average of X, count where Y, etc.), compute it directly from df_clean on-demand.
+    Work out what the user really wants before answering, using the conversation so far:
+      meaning - asks what a column means, or tells us what it means
+      data  - needs a number from the dataset (returns a pandas expression to compute it)
+      model - about predicting something or comparing ML models (returns the target column)
+      talk  - greeting, definition, or an explanation of something already said
     """
+    plan = {"intent": "talk", "question": question, "expression": None, "target": None, "columns": []}
     if df_clean is None:
-        return None
+        return plan
+    # numbers stay numbers here: shown as "4", the LLM would search a number column for the text '4'
+    columns = {str(c): [v if isinstance(v, (int, float)) else str(v)[:40] for v in df_clean[c].dropna().unique()[:4].tolist()]
+               for c in df_clean.columns[:40]}
+    trained = ("Models already trained to predict '{}': {}".format(modeling.get("target_col"), list(modeling["results"]))
+               if modeling.get("results") else "No ML models trained yet.")
+    system = (
+        "You plan how to answer a question about a dataset. Users write casually and make spelling mistakes; "
+        "work out what they mean, using the conversation for follow-ups like 'why?' or 'and for women?'.\n"
+        "Columns with sample values: " + json.dumps(columns, ensure_ascii=False) + "\n" + trained + "\n"
+        + ("What the user said columns mean: " + json.dumps(column_notes, ensure_ascii=False) + "\n" if column_notes else "") + "\n"
+        "Return JSON: {\"intent\": \"meaning\"|\"data\"|\"model\"|\"talk\", \"question\": \"the question rewritten to stand alone\", "
+        "\"expression\": string or null, \"target\": string or null, \"topic\": \"2-3 plain words naming the subject, such as Passenger Age or Family Size; never a statistic word such as distribution, percentage, average or analysis\", "
+        "\"columns\": [columns whose meaning is discussed], \"user_definition\": string or null}\n"
+        "- meaning: the user asks what a column or its codes mean or show, OR tells or corrects you about what a column means, "
+        "even as a statement with no question ('here X means Y', 'the X column shows Y'). Never choose data for these. "
+        "Fill columns. In user_definition put the meaning only if the user states one, not if they only ask.\n"
+        "- data: the answer is a figure, ranking, comparison or list from the data. Give ONE pandas expression over `df` "
+        "(only df, pd, np; no imports or assignments) returning everything needed for a complete answer, for example every "
+        "group's value and not just the winner. "
+        "When comparing how often something happens between groups, use sum, count and mean of the 0/1 "
+        "column, e.g. df.groupby('g')['y'].agg(['sum','count','mean']), or for one subset "
+        "df[df['age'] < 12]['y'].agg(['sum','count','mean']). For shares of a category use "
+        "df['g'].value_counts() or value_counts(normalize=True). "
+        "Write values exactly as in the samples: numbers without quotes, text in quotes. "
+        "For a question about months in general (wettest month, busiest month), group by calendar month over all years "
+        "together with .dt.month, not by each month of each year, unless the user asks about a specific year.\n"
+        "- model: about prediction, machine learning, accuracy, or which ML model/algorithm is best. In target, give the column "
+        "the user clearly asks to predict, otherwise null. Never choose a target yourself. "
+        "If 'model' means a product in this dataset (phone model, car model), the intent is data.\n"
+        "- talk: greetings, thanks, meanings of terms, general advice."
+    )
+    recent = "\n".join("{}: {}".format(h["role"], h["text"][:500]) for h in history[-6:])
     try:
-        q_lower = question.lower().strip()
-        # Skip trivial conversational greetings that don't need data querying
-        if q_lower in ["hi", "hello", "hey", "who are you", "what can you do", "thanks", "thank you", "bye", "ok", "okay"]:
-            return None
+        parsed = json.loads(call_llm(
+            system_prompt=system,
+            user_prompt=("CONVERSATION SO FAR:\n" + recent + "\n\n" if recent else "") + "NEW QUESTION: " + question,
+            temperature=0.0, expect_json=True))
+        if parsed.get("intent") in ("meaning", "data", "model", "talk"):
+            plan["intent"] = parsed["intent"]
+        plan["question"] = str(parsed.get("question") or question)
+        if parsed.get("target") in df_clean.columns:
+            plan["target"] = parsed["target"]
+        plan["expression"] = parsed.get("expression")
+        plan["columns"] = [c for c in (parsed.get("columns") or []) if c in df_clean.columns][:5]
+        if plan["intent"] == "meaning" and len(plan["columns"]) == 1 and parsed.get("user_definition"):
+            column_notes[plan["columns"][0]] = str(parsed["user_definition"])[:200]
+        plan["topic"] = str(parsed.get("topic") or "")[:40]
+    except Exception as e:
+        print(f"[Chat] Planning failed ({e}); answering from existing results.")
+    return plan
 
-        # Build schema with sample values so generator uses exact column names and categories
-        col_samples = {}
-        for c in df_clean.columns[:30]:
-            vals = [str(v) for v in df_clean[c].dropna().unique()[:4]]
-            col_samples[str(c)] = vals
 
-        sys_p = (
-            "You are a pandas code generator. You have a pandas DataFrame called `df`.\n"
-            "Columns and sample values: " + json.dumps(col_samples) + "\n"
-            "The user asked a data question. Write a SINGLE line Python expression (using `df...`, `pd...`, `np...`) "
-            "that calculates the exact answer (number, percentage, series/dict of counts or proportions, or filtered aggregation).\n"
-            "For market share or brand comparisons, calculate value_counts or proportions for those specific categories.\n"
-            "Return ONLY the single expression with NO markdown, NO quotes, NO explanation. If not a data question, reply 'NONE'."
-        )
-        expr = call_llm(system_prompt=sys_p, user_prompt=question, temperature=0.0).strip()
-        expr = expr.replace("```python", "").replace("```", "").strip()
-        if expr and expr != "NONE" and "df" in expr and len(expr) < 300:
-            import numpy as np
-            import pandas as pd
-            safe_builtins = {
-                "len": len, "str": str, "int": int, "float": float, "round": round,
-                "min": min, "max": max, "sum": sum, "dict": dict, "list": list,
-                "set": set, "abs": abs
-            }
-            local_vars = {"df": df_clean, "np": np, "pd": pd, **safe_builtins}
+def _run_data_query(expr, df_clean, question):
+    """
+    Execute the planned pandas expression safely and describe the result for the chat LLM.
+    A failing expression is sent back once with its error. Returns (text, succeeded).
+    """
+    for attempt in range(2):
+        if not expr or len(expr) > 600:
+            break
+        try:
+            expr, not_found = match_values(expr, df_clean)
+            text = _format_query_result(expr, safe_eval(expr, df_clean))
+            tested = columns_tested(expr, df_clean)
+            if tested:
+                known = df_clean.dropna(subset=tested)
+                text_known = _format_query_result(expr, safe_eval(expr, known))
+                if text_known != text:
+                    text = (text_known + "\nNOTE (tell the user briefly): based only on the {} of {} rows where {} is known; "
+                            "the other {} are empty.").format(
+                                len(known), len(df_clean), " and ".join(tested), len(df_clean) - len(known))
+            if not_found:
+                text += "\nNOTE (tell the user): " + "; ".join(not_found[:3]) + "."
+            return text, True
+        except Exception as e:
+            print(f"[Chat] Data query failed: {expr} -> {type(e).__name__}: {e}")
+            if attempt:
+                break
             try:
-                res = eval(expr, safe_builtins, local_vars)
-            except SyntaxError:
-                exec(expr, safe_builtins, local_vars)
-                res = local_vars.get("res") or local_vars.get("result") or local_vars.get("ans")
+                expr = json.loads(call_llm(
+                    system_prompt=("Fix this pandas expression over `df`. One expression only: df, pd, np; no imports or "
+                                   "assignments. Prefer simple forms such as df.groupby('a')['b'].agg(['sum','count','mean']). "
+                                   'Return JSON: {"expression": "..."}'),
+                    user_prompt="Question: {}\nColumns: {}\nExpression: {}\nError: {}".format(
+                        question, {str(c): str(t) for c, t in df_clean.dtypes.items()}, expr, e),
+                    temperature=0.0, expect_json=True)).get("expression")
+            except Exception:
+                break
+    return ("The figure for this question could not be computed this time. Do not claim the dataset lacks it; "
+            "say the calculation did not work and suggest rephrasing the question."), False
 
-            if hasattr(res, "to_dict"):
-                res = res.to_dict()
-            elif isinstance(res, (np.floating, np.integer)):
-                res = round(float(res), 4)
-            if res is not None:
-                return "ON-DEMAND DATA CALCULATION RESULT for query `{}`: {}".format(expr, str(res))
-    except Exception:
-        pass
-    return None
+
+def _format_query_result(expr, res):
+    note = ""
+    original = res
+    if isinstance(res, pd.Series) and {"sum", "count", "mean"} <= set(res.index):
+        res = res.to_frame().T
+    if isinstance(res, pd.DataFrame):
+        res = res.copy()
+        if "mean" in res.columns and {"sum", "count"} <= set(res.columns) and res["mean"].between(0, 1).all():
+            res["percent"] = (res["mean"] * 100).round(1)       # share of the group, in the form people read
+            res = res.drop(columns="mean").rename(columns={"sum": "how_many", "count": "group_size"})
+            note = "\n(percent = how_many out of group_size)"
+        res = res.head(30).round(3).to_string()
+    elif isinstance(res, pd.Series):
+        if len(res) and pd.api.types.is_float_dtype(res) and res.between(0, 1).all() and abs(res.sum() - 1) < .01:
+            res, note = (res * 100).round(1), "\n(values are percent of the total)"
+        res = res.head(30).to_string(float_format=lambda v: "{:g}".format(round(v, 3)) if abs(v) < 1e5 else "{:.2f}".format(v))
+    elif isinstance(res, (float, np.floating)):
+        res = round(float(res), 4)
+    if not note:
+        # 0.506 and 50.6% are the same figure; list both so the number check accepts either
+        cells = np.ravel(original.to_numpy() if isinstance(original, (pd.Series, pd.DataFrame)) else [original])[:120]
+        shares = dict.fromkeys(float(v) for v in cells if isinstance(v, (float, np.floating)) and 0 < v < 1)
+        if shares:
+            note = "\n(if these are shares or averages of a yes/no column, write them as percentages: {})".format(
+                ", ".join("{:.3f} = {:.1f}%".format(v, v * 100) for v in list(shares)[:30]))
+    return "ANSWER COMPUTED FROM THE DATA FOR THIS QUESTION (use this first)\nquery: {}\nresult:\n{}{}".format(
+        expr, str(res)[:3000], note)
+
+
+def _describe_models(mod):
+    """Model results in the units people read: 83.3%, not 0.8333."""
+    is_class = mod.get("problem_type") == "classification"
+    def line(m):
+        if is_class:
+            return "correct {:.1f}% of the time (accuracy), F1 {:.1f}%".format(m["accuracy"] * 100, m["f1_score"] * 100)
+        return "R2 = {:.3f} (explains {:.1f}% of the variation), typical error (MAE) {}".format(
+            m["r2_score"], m["r2_score"] * 100, m["mae"])
+    out = ["TRAINED MODELS predicting '{}' ({}), tested on {} unseen rows:".format(
+        mod.get("target_col"), mod.get("problem_type"), mod.get("test_size"))]
+    key = "f1_score" if is_class else "r2_score"
+    for name, m in sorted(mod["results"].items(), key=lambda kv: kv[1].get(key, -9), reverse=True):
+        out.append("  - {}: {}{}".format(name, line(m), "  <-- BEST" if name == mod.get("best_model") else ""))
+    if mod.get("baseline"):
+        out.append("  - For comparison, guessing without any features: " + line(mod["baseline"]))
+    if mod.get("feature_importance"):
+        out.append("What the best model relies on most (share of importance): " + ", ".join(
+            "{} {:.1f}%".format(f, i * 100) for f, i in mod["feature_importance"][:6]))
+    if mod.get("warning"):
+        out.append("WARNING (tell the user): " + mod["warning"])
+    return "\n".join(out)
 
 
 # ── Step 3: Grounded Chatbot (answers based on computed results) ──
@@ -792,7 +934,7 @@ def chat_with_data():
         return jsonify({"error": "Pipeline not completed yet."}), 400
 
     result = job["result"]
-    df_clean = job.get("df_clean")
+    df_clean = job.get("df_facts")
     target_col = job.get("target_col") or result.get("strategy", {}).get("target_column")
     problem_type = job.get("problem_type") or result.get("strategy", {}).get("problem_type", "classification")
     test_size = job.get("test_size", 0.2)
@@ -829,6 +971,8 @@ def chat_with_data():
     if actions:
         action_lines = ["  - {}: {}".format(col, act) for col, act in list(actions.items())[:15]]
         context_parts.append("Cleaning actions:\n" + "\n".join(action_lines))
+        context_parts.append("NOTE: filled-in values are used only as model inputs. All statistics here use the "
+                             "original values, and rows with a missing target are never used for training.")
 
     # EDA highlights
     eda = result.get("eda", {})
@@ -840,7 +984,12 @@ def chat_with_data():
     if eda.get("target_correlations_strongest"):
         strong = eda["target_correlations_strongest"][:5]
         strong_lines = ["  - {}: r={}".format(col, val) for col, val in strong]
-        context_parts.append("STRONGEST PREDICTORS of target:\n" + "\n".join(strong_lines))
+        pos = eda.get("target_positive_class")
+        context_parts.append("STRONGEST PREDICTORS of target" + (" = '{}' (positive r means more '{}')".format(pos, pos) if pos else "") + ":\n" + "\n".join(strong_lines))
+
+    if eda.get("missing_summary"):
+        context_parts.append("MISSING VALUES BEFORE CLEANING:\n" + "\n".join(
+            "  - {}: {} missing ({}%)".format(c, m["count"], m["pct"]) for c, m in list(eda["missing_summary"].items())[:15]))
 
     if eda.get("outlier_details"):
         outlier_cols = list(eda["outlier_details"].keys())[:8]
@@ -860,7 +1009,7 @@ def chat_with_data():
         ts_pairs = ", ".join(f"{l}: {v}" for l, v in zip(ts["labels"], ts["values"]))
         context_parts.append(
             f"TEMPORAL / {ts['granularity'].upper()}LY PERFORMANCE ({agg_word} {ts['measure_col']} by {ts['time_col']}):\n"
-            f"  Peak: {ts['peak_period']} ({ts['peak_value']}) | Low: {ts['low_period']} ({ts['low_value']}) | Net change: {ts['overall_change_pct']:+.1f}%\n"
+            f"  Peak: {ts['peak_period']} ({ts['peak_value']}) | Low: {ts['low_period']} ({ts['low_value']}) | First vs last period only: {ts['overall_change_pct']:+.1f}%\n"
             f"  Breakdown: {ts_pairs}"
         )
 
@@ -870,9 +1019,10 @@ def chat_with_data():
         grp_lines = []
         for g in group_insights[:8]:
             grp_lines.append(
-                "  - By '{}': '{}' has highest avg {} ({}) vs '{}' lowest ({}) — {}% difference".format(
+                "  - By '{}': '{}' has highest avg {} ({}) vs '{}' lowest ({}){}".format(
                     g["categorical_column"], g["best_category"], g["numeric_column"],
-                    g["best_mean"], g["worst_category"], g["worst_mean"], g["difference_pct"])
+                    g["best_mean"], g["worst_category"], g["worst_mean"],
+                    " — {}% higher".format(g["difference_pct"]) if g.get("difference_pct") is not None else "")
             )
         context_parts.append("GROUP COMPARISONS:\n" + "\n".join(grp_lines))
 
@@ -903,12 +1053,13 @@ def chat_with_data():
 
     # Full categorical breakdowns (shows brands, companies, models with counts and market share)
     if df_clean is not None:
-        cat_cols = df_clean.select_dtypes(exclude=[np.number]).columns.tolist()
+        # Columns like names or ticket numbers have a different value on every row: useless here and very long
+        cat_cols = [c for c in df_clean.select_dtypes(exclude=[np.number]).columns if df_clean[c].nunique() <= 60]
         if cat_cols:
             cat_lines = []
             for col in cat_cols[:8]:
                 vc = df_clean[col].value_counts()
-                top_items = vc.head(30)
+                top_items = vc.head(12)
                 parts = ["{}: {} ({:.1f}%)".format(k, v, (v / len(df_clean)) * 100) for k, v in top_items.items()]
                 cat_lines.append("  - '{}' (total {} unique): {}".format(col, len(vc), ", ".join(parts)))
             context_parts.append("CATEGORICAL BREAKDOWNS & MARKET SHARE:\n" + "\n".join(cat_lines))
@@ -916,96 +1067,68 @@ def chat_with_data():
     # Insights (already computed by Insight Agent)
     insights = result.get("insights", [])
     if insights:
-        insight_lines = ["  {}. {}".format(i+1, ins) for i, ins in enumerate(insights[:7])]
+        insight_lines = ["  - {}: {}".format(ins.get("headline", ""), ins.get("narrative", "")) for ins in insights[:7]]
         context_parts.append("AI-GENERATED INSIGHTS:\n" + "\n".join(insight_lines))
 
-    # Modeling
     mod = result.get("modeling", {})
-    if mod.get("results"):
-        context_parts.append(
-            "MODEL COMPARISON: Problem = {}, Target = '{}', Best model = {}".format(
-                mod.get("problem_type", "?"), mod.get("target_col", "?"),
-                mod.get("best_model", "?"))
-        )
-        for name, metrics in mod["results"].items():
-            marker = " <-- BEST" if name == mod.get("best_model") else ""
-            context_parts.append("  - {}: {}{}".format(name, metrics, marker))
-
-    if mod.get("feature_importance"):
-        fi_lines = ["  - {}: {}".format(feat, imp) for feat, imp in mod["feature_importance"][:8]]
-        context_parts.append("TOP FEATURES (importance):\n" + "\n".join(fi_lines))
-
-    if mod.get("explanation"):
-        context_parts.append("MODEL EXPLANATION: {}".format(mod["explanation"]))
 
     # ── LIVE ON-DEMAND COMPUTATIONS TRIGGERED BY USER CHAT ──
-    df_clean = job.get("df_clean")
     target_col = job.get("target_col") or result.get("strategy", {}).get("target_column")
     if target_col == "__none__":
         target_col = None
     problem_type = job.get("problem_type") or result.get("strategy", {}).get("problem_type", "classification")
     test_size = job.get("test_size", 0.2)
 
-    # 1a. If the job was run in Exploratory Mode and user asks to build/train an ML model, run full modeling now!
-    q_lower = question.lower()
-    ml_action_verbs = ("build", "train", "create", "run", "make", "fit", "evaluate", "predict")
-    ml_nouns = (
-        "machine learning", "mahine learning", "ml model", "model", "predictive",
-        "regression", "classification", "knn", "random forest", "decision tree",
-        "gradient boosting", "xgboost", "svm", "logistic"
-    )
-    wants_ml = (
-        any(v in q_lower for v in ml_action_verbs) and any(n in q_lower for n in ml_nouns)
-    ) or "machine learning" in q_lower or "ml model" in q_lower
+    general_context, context_parts = context_parts, []
+    history = job.setdefault("chat_history", [])
+    column_notes = job.setdefault("column_notes", {})       # what the user told us columns mean
+    plan = _plan_chat_answer(question, df_clean, history, mod, column_notes)
+    full_question = plan["question"]
     modeling_updated = False
-    if df_clean is not None and (not mod.get("results") or mod.get("skipped")) and wants_ml:
-        mentioned_target = None
-        for col in df_clean.columns:
-            col_l = str(col).lower()
-            if col_l in q_lower or col_l.replace("_", " ") in q_lower:
-                mentioned_target = str(col)
-                break
-        req_problem = "regression" if "regression" in q_lower else ("classification" if "classification" in q_lower else None)
-        try:
-            new_mod = _run_full_modeling_for_job(job, target_col=mentioned_target, problem_type=req_problem)
-            mod = new_mod
-            target_col = job.get("target_col")
-            problem_type = job.get("problem_type")
-            modeling_updated = True
-            context_parts.append(
-                "LIVE MODELING EXECUTED JUST NOW: Problem = {}, Target = '{}', Best model = {}".format(
-                    mod.get("problem_type", "?"), mod.get("target_col", "?"), mod.get("best_model", "?")
-                )
-            )
-            for name, metrics in mod.get("results", {}).items():
-                marker = " <-- BEST" if name == mod.get("best_model") else ""
-                context_parts.append("  - {}: {}{}".format(name, metrics, marker))
-            if mod.get("feature_importance"):
-                fi_lines = ["  - {}: {}".format(feat, imp) for feat, imp in mod["feature_importance"][:8]]
-                context_parts.append("TOP FEATURES (importance):\n" + "\n".join(fi_lines))
-            if mod.get("explanation"):
-                context_parts.append("MODEL EXPLANATION: {}".format(mod["explanation"]))
-        except Exception as me:
-            context_parts.append("MODELING ATTEMPT NOTE: {}".format(str(me)))
+    target_note = ""
 
-    # 1b. On-demand model training if user asks to compute an uncomputed model (e.g. KNN, Gradient Boosting, Decision Tree)
-    model_notes = _check_and_train_requested_models(question, df_clean, target_col, problem_type, test_size, result)
-    if model_notes:
-        context_parts.extend(model_notes)
-        modeling_updated = True
+    # 1. Model questions: train now if nothing suitable has been trained yet
+    if plan["intent"] == "model" and df_clean is not None:
+        wanted = plan["target"]
+        if not mod.get("results") or (wanted and wanted != mod.get("target_col")):
+            try:
+                mod = _run_full_modeling_for_job(job, target_col=wanted)
+                modeling_updated = True
+                context_parts.append("Models were trained just now for this question.")
+                if not wanted:
+                    # Added by code, not left to the LLM, so an assumed target is never hidden from the user
+                    target_note = "\n\nYou didn't say what to predict, so I chose **{}**. {} You can ask me to predict another column.".format(
+                        mod["target_col"], result["strategy"].get("reasoning", "")).replace("  ", " ")
+            except Exception as me:
+                context_parts.append("MODEL TRAINING FAILED: {}. Explain this simply.".format(me))
+        if mod.get("results"):
+            target_col, problem_type = mod["target_col"], mod["problem_type"]
+            notes = _check_and_train_requested_models(
+                full_question, _training_frame(job, target_col), target_col, problem_type, test_size, result)
+            if notes:
+                mod, modeling_updated = result["modeling"], True
+    explaining = plan["intent"] == "meaning" and bool(plan["columns"])
+    if explaining:
+        context_parts.append(_describe_columns(plan["columns"], df_clean))
+    if column_notes:
+        context_parts.append("WHAT THE USER SAID COLUMNS MEAN:\n" + "\n".join(
+            "  - {}: {}".format(c, m) for c, m in column_notes.items()))
+    if mod.get("results") and not explaining:
+        context_parts.append(_describe_models(mod))
+    answered = plan["intent"] == "model" and bool(mod.get("results"))
 
     # 2. Targeted entity search for words mentioned in the question (e.g. brand names, categories like Samsung vs Apple)
-    entity_stats = _find_query_entity_stats(question, df_clean)
+    entity_stats = _find_query_entity_stats(full_question, df_clean) if plan["intent"] == "data" else None
     if entity_stats:
         context_parts.append(entity_stats)
 
-    # 3. On-demand data aggregation query if user asks a specific data calculation
-    data_calc_note = _check_and_execute_data_calculation(question, df_clean)
-    if data_calc_note:
+    # 3. Compute the exact figure the user asked for
+    if plan["intent"] == "data":
+        data_calc_note, answered = _run_data_query(plan["expression"], df_clean, full_question)
         context_parts.append(data_calc_note)
 
     # 4. Live visualization generation/matching if user asks for a chart/graph
-    chat_chart = _generate_chat_chart(question, df_clean, result)
+    chat_chart = None if explaining else _generate_chat_chart(full_question, df_clean, result)
     if chat_chart:
         context_parts.append(
             "GENERATED VISUALIZATION ATTACHED TO THIS RESPONSE: '{}' (type={}, labels={}, values={})".format(
@@ -1014,42 +1137,92 @@ def chat_with_data():
             )
         )
 
-    full_context = "\n\n".join(context_parts)
+    # Once the exact answer is computed, the rest of the analysis only adds cost, delay and distraction.
+    background = general_context[:2] if answered or explaining else general_context
+    full_context = "\n\n".join(background + context_parts)
 
     system_prompt = (
-        "You are AutoAnalyst's Principal Data Analyst. Deliver a concise, dense, executive-ready briefing "
-        "answering the user's inquiry based strictly on the verified numbers below.\n\n"
-        "STRICT FORMATTING & STYLE RULES:\n"
-        "1. MAXIMUM LENGTH: 90 to 130 words total. Absolutely NO long-winded essays, rambling text, or conversational filler.\n"
-        "2. THREE STRUCTURED SECTIONS ONLY (use this exact layout):\n"
-        "   **Core Finding**: One clear, direct sentence stating the answer and key metrics.\n"
-        "   **Key Evidence**:\n"
-        "   - Compare cohorts, ranges, or distributions citing exact numbers (e.g. median vs mean, min to max).\n"
-        "   - Highlight the dominant cluster or significant outlier with exact figures.\n"
-        "   **Strategic Takeaway**: One actionable recommendation for decision-making.\n"
-        "3. CLEAN FORMATTING: Use standard '- ' for bullets. NEVER output markdown artifacts like '_ **' or nested sub-bullets.\n"
-        "4. ZERO GUESSWORK: Cite only real numbers from the COMPUTED DATA & ANALYSIS CONTEXT below. Never invent numbers.\n\n"
-        "COMPUTED DATA & ANALYSIS CONTEXT:\n" + full_context
+        "You are AutoAnalyst, a friendly data expert chatting with someone who knows nothing about statistics or "
+        "machine learning. Talk like a helpful person, not like a report.\n\n"
+        "HOW TO ANSWER:\n"
+        "- Answer the question in the first sentence, directly. Bold the key answer with **double asterisks**.\n"
+        "- Then say why, or what it means in real life, in one to three short sentences.\n"
+        "- Match the length to the question: a simple question gets one to three sentences. Never exceed about 120 words "
+        "unless the user asks for detail.\n"
+        "- Use everyday words. If a technical term is needed, explain it in the same sentence.\n"
+        "- Use '- ' bullets only to compare three or more things. No headings, no tables, no numbered lists, and no labels "
+        "such as 'Core Finding', 'Key Evidence' or 'Takeaway'.\n"
+        "- Leave out facts the user did not ask about. Give advice only if asked.\n"
+        "- Say what columns and codes mean in words when it is obvious (Survived = 1 means the person survived).\n"
+        "- If useful, end with one short follow-up question as a plain sentence, not a bullet. Only offer what you "
+        "can do: figures, comparisons and charts from this data, or comparing ML models. You cannot predict for one new "
+        "person or item.\n\n"
+        "ACCURACY:\n"
+        "- Every figure about this dataset must come from the DATA below. Round naturally (83.3%, 1.22 million). Do not "
+        "calculate new figures.\n"
+        "- Compare groups by their percentages, not raw counts, because groups differ in size. Never write 'twice as likely', "
+        "'half' or similar unless that ratio is given; state both percentages instead.\n"
+        "- If the data below cannot answer the question, say so simply and say what you can answer instead.\n"
+        "- Two things being related does not prove one causes the other. The data shows what happened, not why: never present "
+        "your own reason as a fact or as 'likely'.\n"
+        "- Do not merge several groups into a rough range such as '50-60%'; quote the groups separately.\n"
+        "- For greetings or general questions, just reply naturally.\n\n"
+        + ("THIS MESSAGE IS ABOUT WHAT A COLUMN MEANS. Reply in one to three short sentences and no bullets:\n"
+           "- If the user told you the meaning, first say whether they are right. If only partly right, politely give the exact "
+           "meaning, and name the other column that holds the rest if there is one.\n"
+           "- Say it in everyday words with one small example of how to read a value.\n"
+           "- Give no averages, percentages, comparisons or findings, and do not repeat statistics from earlier messages.\n"
+           "- If the meaning is only a guess from the column name, say so and ask the user to confirm.\n\n" if explaining else "")
+        + "DATA:\n" + full_context
     )
+    recent = "\n".join("{}: {}".format(h["role"], h["text"][:600]) for h in history[-6:])
+    user_prompt = ("CONVERSATION SO FAR:\n" + recent + "\n\n" if recent else "") + "USER: " + question
 
     try:
         answer = call_llm(
             system_prompt=system_prompt,
-            user_prompt=question,
+            user_prompt=user_prompt,
             temperature=0.3,
             expect_json=False,
         )
 
+        # Same number check as the Insight Agent: one correction, then an honest label.
+        evidence = full_context + "\n" + user_prompt
+        unverified = find_ungrounded(answer, evidence) + find_wrong_ratios(answer)
+        if unverified:
+            retry = call_llm(
+                system_prompt=system_prompt,
+                user_prompt=("{}\n\nYour previous answer was:\n{}\n\nThese figures or claims are not supported by the data: {}. "
+                             "Rewrite the answer without them, keeping the correct figures, in the same friendly style, and do not mention this correction.").format(user_prompt, answer, ", ".join(unverified)),
+                temperature=0.0,
+            )
+            retry_unverified = find_ungrounded(retry, evidence) + find_wrong_ratios(retry)
+            if len(retry_unverified) < len(unverified):
+                answer, unverified = retry, retry_unverified
+        if unverified:
+            answer += "\n\nNote: these figures could not be verified against the data: " + ", ".join(dict.fromkeys(unverified))
+
         # ── InsightLens Architecture Alignment: Insight Extraction & Organization Agents ──
         # In InsightLens, each Q&A turn extracts a discrete insight card into the views and updates the Topic Tree & Minimap.
-        new_insight = _extract_insight_from_qa(question, answer)
+        new_insight = None
+        answer += target_note
+        history += [{"role": "user", "text": question}, {"role": "assistant", "text": answer}]
+        del history[:-12]
+        # Small talk is not a finding; only save answers that came from the data or a model.
+        if answered and not unverified and re.search(r"\d", answer):
+            new_insight = _extract_insight_from_answer(answer, plan.get("topic"))
+        if new_insight and find_ungrounded(
+                " ".join(str(v) for v in new_insight.values()), evidence):
+            new_insight = None      # never save an unverified figure to the gallery
         organization = None
         if new_insight:
             if df_clean is not None:
                 q_l = question.lower()
+                # The computed query names the columns exactly, even when the user did not ("under 18" -> Age)
+                query = str(plan.get("expression") or "") if plan["intent"] == "data" else ""
                 queried_cols = [
                     str(c) for c in df_clean.columns
-                    if str(c).lower() in q_l or str(c).lower().replace("_", " ") in q_l
+                    if re.search(r"(?<!\w)" + re.escape(str(c)) + r"(?!\w)", query) or str(c).lower() in q_l or str(c).lower().replace("_", " ") in q_l
                 ]
                 if queried_cols:
                     new_insight["attributes_involved"] = list(dict.fromkeys(
@@ -1070,6 +1243,7 @@ def chat_with_data():
 
         return jsonify({
             "answer": answer,
+            "unverified_numbers": unverified,
             "chart": chat_chart,
             "new_insight": new_insight,
             "organization": organization or job["result"].get("organization"),
@@ -1079,7 +1253,12 @@ def chat_with_data():
             "strategy": job["result"].get("strategy") if modeling_updated else None,
         })
     except Exception as e:
-        return jsonify({"answer": "Sorry, I couldn't process that question. Error: {}".format(str(e))})
+        print(f"[Chat] Failed: {type(e).__name__}: {str(e)[:300]}")
+        if isinstance(e, LLMRateLimitError):
+            message = "The AI service has reached its usage limit for now. Please try again in a few minutes."
+        else:
+            message = "Sorry, something went wrong while answering that. Please try asking again."
+        return jsonify({"answer": message})
 
 
 def _generate_chat_chart(question, df_clean, result):
@@ -1090,7 +1269,7 @@ def _generate_chat_chart(question, df_clean, result):
     """
     q_lower = question.lower()
     vis_triggers = ["chart", "graph", "plot", "visual", "bar", "pie", "donut", "doughnut", "line", "histogram", "scatter", "monthly", "trend"]
-    if not any(t in q_lower for t in vis_triggers):
+    if not any(re.search(r"\b" + t + r"s?\b", q_lower) for t in vis_triggers):
         return None
 
     requested_type = None
@@ -1210,47 +1389,28 @@ def _generate_chat_chart(question, df_clean, result):
     return existing[0] if existing else None
 
 
-def _extract_insight_from_qa(question, answer):
+def _extract_insight_from_answer(answer, topic):
     """
-    InsightLens Baseline Extension:
-    Extracts a structured, high-value insight card from a grounded Q&A interaction
-    and organizes it dynamically into the findings gallery and topic hierarchy.
+    InsightLens-style extraction: turn a verified chat answer into a gallery card.
+    The card reuses the answer's own words, so nothing new can be introduced and the
+    user does not wait for another LLM call.
     """
-    sys_prompt = (
-        "You are an Insight Extraction Agent aligned with the InsightLens architecture.\n"
-        "Given a user question and a verified data-backed answer, extract a single concise, high-value strategic insight card.\n"
-        "STRICT RULES:\n"
-        "- Do NOT use numbers like '1.' or labels like 'KEY FINDING' in the headline.\n"
-        "- The headline must be an active journalistic sentence citing key figures.\n"
-        "- Return ONLY a JSON object:\n"
-        "{\n"
-        '  "topic": "Domain Topic (e.g. Competitive Positioning, Market Share, Hardware Standards, Pricing Architecture, Model Performance)",\n'
-        '  "headline": "Active headline capturing the core finding",\n'
-        '  "narrative": "1-2 sentence grounded summary citing exact numbers from the answer",\n'
-        '  "takeaway": "Actionable strategic decision or recommendation"\n'
-        "}"
-    )
-    user_p = "USER QUESTION: {}\n\nDATA-BACKED ANSWER:\n{}".format(question, answer)
-    try:
-        raw = call_llm(system_prompt=sys_prompt, user_prompt=user_p, temperature=0.2, expect_json=True)
-        card = json.loads(raw)
-        if card.get("headline") and card.get("narrative"):
-            import re
-            hl = re.sub(r'^\d+[\.\)]\s*', '', card["headline"])
-            hl = re.sub(r'^(?:KEY FINDING|MARKET LEADER|COMPARATIVE BENCHMARK)\s*[-—–:]\s*', '', hl, flags=re.IGNORECASE).strip()
-            return {
-                "topic": card.get("topic") or "Exploratory Finding",
-                "headline": hl,
-                "narrative": card["narrative"],
-                "takeaway": card.get("takeaway", "Leverage this empirical metric for decision-making.")
-            }
-    except Exception:
-        pass
-    return None
+    text = answer.replace("\u202f", " ").replace("\u00a0", " ")
+    sentences = [x.strip(" -") for x in re.split(r"(?<=[.!?])\s+|\n+", text.replace("**", "")) if x.strip(" -")]
+    findings = [x for x in sentences if not x.endswith("?")]
+    if not findings:
+        return None
+    return {
+        "topic": topic or "Chat Finding",
+        "topic_label": topic or "",       # names a new topic if no existing one fits
+        "headline": findings[0].rstrip("."),
+        "narrative": " ".join(findings[1:4]) or findings[0],
+        "takeaway": "",
+    }
 
 
 if __name__ == "__main__":
-    from llm_client import _detect_provider_config
+    from core.llm_client import _detect_provider_config
     prov, burl, models, _ = _detect_provider_config()
     print("=" * 60)
     print(f"AutoAnalyst LLM Provider: {prov}")

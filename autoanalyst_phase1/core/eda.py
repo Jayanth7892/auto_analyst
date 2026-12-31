@@ -6,19 +6,106 @@ this OUTPUT and turn it into natural-language insight sentences — this
 module's job stops at computing numbers, not explaining them.
 """
 
+import math
+
 import pandas as pd
 import numpy as np
+from scipy.stats import chi2_contingency
+
+from core.column_utils import (
+    date_columns, is_calendar, is_coded, is_identifier, name_words, parse_dates, positive_class,
+    value_text, yes_no_value,
+)
 
 
-def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict:
-    numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
-    categorical_cols = df.select_dtypes(exclude=np.number).columns.tolist()
+def _json_safe(obj):
+    """NaN and infinity are not valid JSON and would break the browser; send null instead."""
+    if isinstance(obj, dict):
+        return {(k if isinstance(k, str) else str(k)): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    return obj
+
+
+def _compute_outcome_rates(df: pd.DataFrame, group_cols: list, target_col: str | None) -> list[dict]:
+    """
+    How often a yes/no result happens in each group: 74.2% of women survived, 18.9% of men.
+    Keeps only gaps of 10+ points that are very unlikely to be chance; strongest link first.
+    """
+    outcomes = {}
+    for col in df.columns:
+        value = yes_no_value(df[col])
+        if value is None and col == target_col and df[col].nunique() == 2:
+            value = positive_class(df[col]) if not pd.api.types.is_numeric_dtype(df[col]) else df[col].max()
+        if value is not None:
+            outcomes[col] = value
+
+    found = []
+    for outcome, value in outcomes.items():
+        for col in group_cols:
+            # Two yes/no columns would give the same link twice; the target is the one worth explaining
+            if col == outcome or (col in outcomes and (col == target_col or
+                                  (outcome != target_col and str(col) < str(outcome)))):
+                continue
+            rows = df[[col, outcome]].dropna()
+            if not 2 <= rows[col].nunique() <= 60:
+                continue
+            hit = (rows[outcome] == value).astype(int)
+            table = hit.groupby(rows[col]).agg(["sum", "count"])
+            table = table[table["count"] >= max(10, len(rows) * 0.02)]
+            if len(table) < 2 or table["sum"].sum() in (0, table["count"].sum()):
+                continue
+            rate = table["sum"] / table["count"]
+            if rate.max() - rate.min() < 0.10:
+                continue
+            chi2, p, _, _ = chi2_contingency(np.column_stack([table["sum"], table["count"] - table["sum"]]))
+            if p > 0.001:
+                continue
+            groups = [{"value": value_text(k), "pct": round(float(rate[k]) * 100, 1),
+                       "count": int(table.loc[k, "sum"]), "size": int(table.loc[k, "count"])} for k in table.index]
+            if not pd.api.types.is_numeric_dtype(rows[col]):
+                groups.sort(key=lambda g: -g["pct"])
+            found.append({
+                "group_column": str(col), "outcome_column": str(outcome), "outcome_value": value_text(value),
+                "overall_pct": round(float((df[outcome].dropna() == value).mean()) * 100, 1), "groups": groups,
+                "strength": round(math.sqrt(chi2 / table["count"].sum()), 3),
+            })
+    found.sort(key=lambda f: (f["outcome_column"] != str(target_col), -f["strength"]))
+    return found[:10]
+
+
+def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None,
+                        raw_missing: dict | None = None) -> dict:
+    """
+    raw_missing: missing values per column as they were before cleaning filled them
+    (cleaning log "missing_before"). Without it only still-missing values are known.
+    """
+    id_cols = [c for c in df.columns if c != target_col and is_identifier(c, df[c])]
+    date_cols = date_columns(df)
+    numeric_cols = [c for c in df.select_dtypes(include=np.number).columns if c not in id_cols]
+    context_cols = df.select_dtypes(exclude=np.number).columns.tolist()
+    categorical_cols = [c for c in context_cols if c not in id_cols and c not in date_cols]
+    calendar_cols = [c for c in numeric_cols if is_calendar(c, df[c])]
+    # A 0/1 column is a yes/no answer, not an amount: group by it, never average or "skew" it.
+    binary_cols = [c for c in numeric_cols if df[c].nunique() == 2]
+    measure_cols = [c for c in numeric_cols if c not in calendar_cols and c not in binary_cols]
+    # Few-valued codes (class 1/2/3) are compared value by value: which end is "high" is not known.
+    coded_cols = [c for c in measure_cols if is_coded(df[c]) and c != target_col]
+    group_cols = categorical_cols + binary_cols + coded_cols
 
     summary = {
         "n_rows": len(df),
         "n_cols": len(df.columns),
         "numeric_columns": numeric_cols,
         "categorical_columns": categorical_cols,
+        "identifier_columns": id_cols,
+        "coded_columns": coded_cols,
+        "outcome_rates": _compute_outcome_rates(df, group_cols, target_col),
+        "date_columns": date_cols,
         "descriptive_stats": {},
         "correlations": {},
         "categorical_distributions": {},
@@ -51,17 +138,8 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
         }
 
     # Low variance columns (coefficient of variation < 10%)
-    for col in numeric_cols:
+    for col in measure_cols:
         try:
-            col_lower = str(col).lower()
-            # Calendar years, dates, IDs, codes, zip codes are not scale measurements
-            if any(term in col_lower for term in ["year", "date", "id", "code", "zip", "phone", "serial"]):
-                continue
-            min_val = float(df[col].min())
-            max_val = float(df[col].max())
-            if min_val >= 1900 and max_val <= 2100:
-                continue
-
             mean_val = abs(float(df[col].mean()))
             std_val = float(df[col].std())
             if mean_val > 0:
@@ -77,7 +155,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
             pass
 
     # Skewness for numeric columns (reveals distribution shape)
-    for col in numeric_cols:
+    for col in measure_cols:
         try:
             skew_val = float(df[col].skew())
             if abs(skew_val) > 0.5:
@@ -86,17 +164,8 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
             pass
 
     # Outlier details per numeric column (values beyond 3 standard deviations)
-    for col in numeric_cols:
+    for col in measure_cols:
         try:
-            col_lower = str(col).lower()
-            # Skip calendar years and dates (older releases or historical years are not data errors)
-            if any(term in col_lower for term in ["year", "date"]):
-                continue
-            min_val = float(df[col].min())
-            max_val = float(df[col].max())
-            if min_val >= 1900 and max_val <= 2100:
-                continue
-
             mean_val = float(df[col].mean())
             std_val = float(df[col].std())
             if std_val > 0:
@@ -116,9 +185,11 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
             pass
 
     # Missing value summary
+    if raw_missing:
+        summary["missing_summary"] = {str(c): dict(v) for c, v in raw_missing.items()}
     missing = df.isnull().sum()
     for col in df.columns:
-        if missing[col] > 0:
+        if missing[col] > 0 and col not in summary["missing_summary"]:
             summary["missing_summary"][col] = {
                 "count": int(missing[col]),
                 "pct": round(float(missing[col]) / len(df) * 100, 2),
@@ -167,7 +238,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
             }
 
             # Add context: what other columns look like at the max/min row
-            for cat_col in categorical_cols[:5]:
+            for cat_col in context_cols[:5]:
                 try:
                     entry["max_context"][cat_col] = str(df.loc[max_idx, cat_col])
                     entry["min_context"][cat_col] = str(df.loc[min_idx, cat_col])
@@ -185,7 +256,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
     # Works dynamically for ANY dataset (medical, housing, retail, tech)
     # ═══════════════════════════════════════════════════════════
     group_insights = []
-    for cat_col in categorical_cols:
+    for cat_col in group_cols:
         try:
             n_unique = df[cat_col].nunique()
             # Allow attributes with 2 to 60 unique categories (e.g. brands, states, diagnoses, types)
@@ -196,17 +267,10 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
             top_cats = df[cat_col].value_counts().head(20).index
             df_sub = df[df[cat_col].isin(top_cats)]
 
-            for num_col in numeric_cols[:12]:
+            for num_col in measure_cols[:12]:
+                if num_col == cat_col or (num_col in coded_cols and cat_col in coded_cols):
+                    continue
                 try:
-                    num_lower = str(num_col).lower()
-                    # Skip calendar years, dates, IDs from group-by numeric aggregation
-                    if any(term in num_lower for term in ["year", "date", "id", "code"]):
-                        continue
-                    min_n = float(df_sub[num_col].min())
-                    max_n = float(df_sub[num_col].max())
-                    if min_n >= 1900 and max_n <= 2100:
-                        continue
-
                     grouped = df_sub.groupby(cat_col)[num_col].agg(["mean", "sum", "count"])
                     # Filter out small-sample noise: category must have >= 5 records or >= 2% of data
                     min_sample = max(5, int(len(df_sub) * 0.02))
@@ -220,25 +284,27 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
                     worst_mean = round(float(grouped.loc[worst_idx, "mean"]), 3)
                     overall_mean = round(float(df[num_col].mean()), 3)
 
-                    if overall_mean != 0:
-                        diff_pct = round((best_mean - worst_mean) / abs(overall_mean) * 100, 1)
-                    else:
-                        diff_pct = 0
+                    # "A is X% higher than B" only has one normal meaning: relative to B.
+                    diff_pct = round((best_mean - worst_mean) / worst_mean * 100, 1) if worst_mean > 0 else None
+                    std = float(df[num_col].std())
+                    effect = (best_mean - worst_mean) / std if std > 0 else 0.0
 
-                    if abs(diff_pct) > 10:
+                    if effect > 0.2 and (diff_pct is None or diff_pct > 10):
                         best_sum = round(float(grouped.loc[best_idx, "sum"]), 3)
                         best_count = int(grouped.loc[best_idx, "count"])
 
                         group_insights.append({
                             "categorical_column": cat_col,
                             "numeric_column": num_col,
-                            "best_category": str(best_idx),
+                            "best_category": f"{cat_col} {value_text(best_idx)}" if cat_col in coded_cols else str(best_idx),
                             "best_mean": best_mean,
                             "best_sum": best_sum,
                             "best_count": best_count,
-                            "worst_category": str(worst_idx),
+                            "worst_category": f"{cat_col} {value_text(worst_idx)}" if cat_col in coded_cols else str(worst_idx),
                             "worst_mean": worst_mean,
                             "difference_pct": diff_pct,
+                            "ratio": round(best_mean / worst_mean, 1) if worst_mean > 0 else None,
+                            "effect_size": round(effect, 2),
                             "overall_mean": overall_mean,
                             "n_groups": int(len(grouped)),
                         })
@@ -247,8 +313,8 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
         except Exception:
             pass
 
-    # Sort by difference magnitude — most interesting first
-    group_insights.sort(key=lambda x: abs(x["difference_pct"]), reverse=True)
+    # Largest gap relative to normal variation first (a raw % favours near-zero averages)
+    group_insights.sort(key=lambda x: x["effect_size"], reverse=True)
     summary["group_by_insights"] = group_insights[:15]
 
     # ═══════════════════════════════════════════════════════════
@@ -263,10 +329,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
                 # Top entities representing volume
                 top_entities = []
                 # Pick up to 3 most important numeric columns (e.g. price, performance, ratings)
-                benchmark_num_cols = [
-                    c for c in numeric_cols[:8]
-                    if not any(t in str(c).lower() for t in ["year", "date", "id", "code"])
-                ][:3]
+                benchmark_num_cols = measure_cols[:3]
 
                 for entity_name, count in vc.head(6).items():
                     pct = round(count / len(df) * 100, 1)
@@ -301,9 +364,8 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
     try:
         # Find numeric columns with frequent standard values
         candidate_cols = []
-        for col in numeric_cols[:10]:
-            col_l = str(col).lower()
-            if any(term in col_l for term in ["year", "date", "id", "code", "index", "price", "cost"]):
+        for col in measure_cols[:10]:
+            if {"price", "cost"} & set(name_words(col)):
                 continue
             vc_num = df[col].dropna().value_counts()
             if len(vc_num) > 1 and (vc_num.iloc[0] / len(df)) >= 0.15:
@@ -362,7 +424,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
     # NEW: Numeric highlights — interesting facts per column
     # "80% of values fall between X and Y", "median is far from mean"
     # ═══════════════════════════════════════════════════════════
-    for col in numeric_cols:
+    for col in measure_cols:
         try:
             vals = df[col].dropna()
             if len(vals) < 5:
@@ -420,10 +482,18 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
         # Strongest AND weakest target correlations
         target_series = df[target_col]
         if not pd.api.types.is_numeric_dtype(target_series) and target_series.nunique() == 2:
-            target_series = pd.Series(pd.factorize(target_series)[0], index=df.index)
+            # State which class counts as 1; otherwise the sign depends on row order.
+            pos = positive_class(target_series)
+            summary["target_positive_class"] = str(pos)
+            target_series = (target_series == pos).astype(float).where(target_series.notna())
+        elif pd.api.types.is_bool_dtype(target_series):
+            summary["target_positive_class"] = "True"
+            target_series = target_series.astype(float)
+        elif target_series.nunique() == 2:
+            summary["target_positive_class"] = f"{target_series.max():g}"
 
         if pd.api.types.is_numeric_dtype(target_series):
-            feature_cols = [c for c in numeric_cols if c != target_col]
+            feature_cols = [c for c in numeric_cols if c != target_col and df[c].nunique() > 1]
             if feature_cols:
                 target_corrs = df[feature_cols].corrwith(target_series).dropna()
 
@@ -452,12 +522,7 @@ def compute_eda_summary(df: pd.DataFrame, target_col: str | None = None) -> dict
 
     summary["visualizations"] = generate_visualizations(df, summary, target_col=target_col)
 
-    return summary
-
-
-def _is_id_or_date_col(col_name: str) -> bool:
-    cl = str(col_name).lower()
-    return any(t in cl for t in ["id", "code", "zip", "phone", "serial", "year", "date", "month", "day", "time", "unnamed"])
+    return _json_safe(summary)
 
 
 def _detect_primary_measure(df: pd.DataFrame, numeric_cols: list[str], target_col: str | None = None) -> str | None:
@@ -474,10 +539,11 @@ def _detect_primary_measure(df: pd.DataFrame, numeric_cols: list[str], target_co
         "income", "cost", "value", "units", "qty", "quantity",
         "salary", "score", "spend", "budget", "margin", "area",
     ]
-    valid_nums = [c for c in numeric_cols if c != target_col and not _is_id_or_date_col(c)]
+    valid_nums = [c for c in numeric_cols
+                  if c != target_col and not is_calendar(c, df[c]) and df[c].nunique() > 2]
     for kw in kpi_keywords:
         for col in valid_nums:
-            if kw in str(col).lower():
+            if kw in name_words(col):
                 return col
 
     if valid_nums:
@@ -497,11 +563,13 @@ def _detect_primary_measure(df: pd.DataFrame, numeric_cols: list[str], target_co
 
 
 def _is_additive_metric(col_name: str) -> bool:
-    cl = str(col_name).lower()
-    return any(kw in cl for kw in [
+    words = set(name_words(col_name))
+    if words & {"avg", "average", "mean", "per", "rate", "ratio", "pct", "percent", "unit", "price"}:
+        return False      # adding up unit prices or rates has no meaning
+    return bool(words & {
         "sales", "revenue", "profit", "amount", "total", "units",
         "qty", "quantity", "count", "orders", "spend", "volume", "cost",
-    ])
+    })
 
 
 def _compute_time_series_trends(df: pd.DataFrame, numeric_cols: list[str], target_col: str | None = None) -> dict:
@@ -513,26 +581,9 @@ def _compute_time_series_trends(df: pd.DataFrame, numeric_cols: list[str], targe
     agg_mode = "sum" if (measure_col and _is_additive_metric(measure_col)) else "mean"
 
     # 1. Look for full date/datetime columns first
-    date_keywords = ["date", "time", "order", "created", "period", "timestamp", "dt", "day"]
-    candidate_cols = []
-    for col in df.columns:
-        if pd.api.types.is_datetime64_any_dtype(df[col]):
-            candidate_cols.insert(0, col)
-        elif not pd.api.types.is_numeric_dtype(df[col]):
-            cl = str(col).lower()
-            if any(kw in cl for kw in date_keywords):
-                candidate_cols.append(col)
-
-    # Also test remaining non-numeric low-length string columns in case column is named e.g. "ds" or "Period"
-    for col in df.columns:
-        if col not in candidate_cols and not pd.api.types.is_numeric_dtype(df[col]):
-            sample = df[col].dropna().astype(str).head(20)
-            if not sample.empty and sample.str.contains(r"\d{2,4}[-/]\d{1,2}|[A-Za-z]{3,9}\s+\d{4}").mean() >= 0.6:
-                candidate_cols.append(col)
-
-    for col in candidate_cols:
+    for col in date_columns(df):
         try:
-            parsed = pd.to_datetime(df[col], errors="coerce", format="mixed")
+            parsed = parse_dates(df[col])
             valid_ratio = float(parsed.notnull().mean())
             if valid_ratio < 0.70 or parsed.nunique() < 3:
                 continue
@@ -604,8 +655,10 @@ def _compute_time_series_trends(df: pd.DataFrame, numeric_cols: list[str], targe
         "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
     }
     for col in df.columns:
-        cl = str(col).lower()
-        if "month" in cl or cl == "year" or cl.endswith("_year"):
+        words = name_words(col)
+        is_month = "month" in words and (not pd.api.types.is_numeric_dtype(df[col]) or is_calendar(col, df[col]))
+        is_year = not is_month and pd.api.types.is_numeric_dtype(df[col]) and is_calendar(col, df[col]) and "day" not in words
+        if is_month or is_year:
             try:
                 ser = df[col].dropna()
                 if ser.nunique() < 2 or ser.nunique() > 36:
@@ -616,7 +669,7 @@ def _compute_time_series_trends(df: pd.DataFrame, numeric_cols: list[str], targe
 
                 temp = pd.DataFrame({"_t": df[col], "_val": val_series}).dropna()
                 grouped = temp.groupby("_t")["_val"].agg(m_agg)
-                if "month" in cl:
+                if is_month:
                     ordered_idx = sorted(
                         grouped.index,
                         key=lambda x: month_order.get(str(x).strip().lower(), int(x) if str(x).isdigit() else 99),
@@ -663,7 +716,7 @@ def _compute_category_breakdowns(
     breakdowns = []
 
     for cat_col in categorical_cols:
-        if cat_col == target_col or _is_id_or_date_col(cat_col):
+        if cat_col == target_col:
             continue
         try:
             nunique = int(df[cat_col].nunique())
@@ -688,6 +741,9 @@ def _compute_category_breakdowns(
                 grp = df.groupby(cat_col)[measure_col].agg(agg_mode).dropna().sort_values(ascending=False).head(8)
                 entry["measure_labels"] = [str(k) for k in grp.index]
                 entry["measure_values"] = [round(float(v), 2) for v in grp.values]
+                total = float(df[measure_col].sum())
+                if agg_mode == "sum" and total > 0:
+                    entry["measure_share_pct"] = [round(float(v) / total * 100, 1) for v in grp.values]
 
             breakdowns.append(entry)
             if len(breakdowns) >= 4:
@@ -713,7 +769,7 @@ def generate_visualizations(df: pd.DataFrame, summary: dict, target_col: str | N
         agg_label = "Total" if ts["agg"] == "sum" else "Average"
         charts.append({
             "id": "chart_temporal_bar",
-            "title": f"{gran_label}ly {ts['measure_col']} ({agg_label})",
+            "title": f"{'Daily' if ts['granularity'] == 'day' else gran_label + 'ly'} {ts['measure_col']} ({agg_label})",
             "subtitle": f"Peak: {ts['peak_period']} ({ts['peak_value']:,.2f}) • Low: {ts['low_period']} ({ts['low_value']:,.2f})",
             "chart_type": "bar",
             "category": "temporal",
@@ -736,6 +792,21 @@ def generate_visualizations(df: pd.DataFrame, summary: dict, target_col: str | N
                 "values": ts["values"],
                 "attributes": [ts["time_col"], ts["measure_col"]],
             })
+
+    # 1b. How often the yes/no result happens in each group (strongest links)
+    for i, r in enumerate(summary.get("outcome_rates", [])[:3], 1):
+        charts.append({
+            "id": f"chart_rate_{i}",
+            "title": f"{r['outcome_column']} = {r['outcome_value']} by {r['group_column']} (%)",
+            "subtitle": f"Share of each group. Overall: {r['overall_pct']}%",
+            "chart_type": "bar",
+            "category": "comparison",
+            "x_label": r["group_column"],
+            "y_label": f"% with {r['outcome_column']} = {r['outcome_value']}",
+            "labels": [g["value"] for g in r["groups"][:12]],
+            "values": [g["pct"] for g in r["groups"][:12]],
+            "attributes": [r["group_column"], r["outcome_column"]],
+        })
 
     # 2. Category Breakdown Bar Charts & Pie/Doughnut Share Charts
     breakdowns = summary.get("category_breakdowns", [])
@@ -850,7 +921,8 @@ def generate_visualizations(df: pd.DataFrame, summary: dict, target_col: str | N
     if strong_target and len(strong_target) >= 3:
         charts.append({
             "id": "chart_target_corr_bar",
-            "title": f"Top Predictors Correlated with {target_col}",
+            "title": f"Top Predictors Correlated with {target_col}"
+                     + (f" = {summary['target_positive_class']}" if summary.get("target_positive_class") else ""),
             "subtitle": "Pearson correlation magnitude (r)",
             "chart_type": "bar",
             "category": "correlation",
@@ -929,7 +1001,7 @@ def print_eda_summary(summary: dict) -> None:
         for g in summary["group_by_insights"][:5]:
             print(f"  - {g['categorical_column']}: '{g['best_category']}' has highest avg "
                   f"{g['numeric_column']} ({g['best_mean']}), '{g['worst_category']}' has lowest "
-                  f"({g['worst_mean']}) — {g['difference_pct']}% difference")
+                  f"({g['worst_mean']})")
 
     if summary["target_distribution"]:
         print("\nTarget distribution:")
@@ -937,8 +1009,8 @@ def print_eda_summary(summary: dict) -> None:
 
 
 if __name__ == "__main__":
-    from ingestion import load_dataset, profile_dataset
-    from cleaning import generate_fixed_rule_plan, execute_cleaning_plan
+    from core.ingestion import load_dataset, profile_dataset
+    from core.cleaning import generate_fixed_rule_plan, execute_cleaning_plan
 
     df = load_dataset("data/sample_datasets/breast_cancer_classification.csv")
     profile = profile_dataset(df)

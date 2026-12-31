@@ -17,9 +17,11 @@ Focuses on real strategic narratives:
 import sys
 import os
 import json
+import re
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llm_client import call_llm
+from core.grounding import extract_numbers, find_ungrounded
+from core.llm_client import call_llm
 
 SYSTEM_PROMPT = """You are a Principal Data Scientist and Senior Analytics Consultant.
 You are delivering a clear, data-verified executive briefing on an unfamiliar tabular dataset.
@@ -48,6 +50,16 @@ ARCHITECTURAL RULES:
 3. PROSE & GROUNDING RULES:
    - Write fluid sentences without boilerplate labels ("What the data shows:", "Why this matters:").
    - Cite ONLY exact numbers present in the prompt. Never fabricate counts, percentages, or categories.
+   - Do NOT calculate new numbers (differences, ratios, shares). If a comparison is not given, describe it in words.
+   - Correlation is not causation: say "is associated with", never "causes" or "reduces".
+   - RESULT RATES BY GROUP are the most important evidence when present. The first one listed must be an insight: give the
+     percentage of the highest and the lowest group.
+   - Some number columns are codes (listed under NUMBER CODES). You do not know which end is better: 1 can be the best.
+     Always name the exact value ("Pclass 1", "Pclass 3") and never write "higher/lower/upper class" or similar.
+   - A correlation with the target is stated for one named class. Keep that class and that direction.
+   - You cannot see the charts. Never describe how a chart looks or what it "shows".
+   - Say it in plain words a non-expert understands; explain any statistic you mention.
+   - If a column has a notable share of missing values, one insight must say so.
    - Match each insight to the most relevant chart from AVAILABLE VISUALIZATIONS using its exact `chart_id` (or `null` if none fits).
 
 Produce 4 to 6 high-value, non-redundant insights covering different aspects of the dataset.
@@ -83,20 +95,35 @@ def build_user_prompt(eda_summary: dict) -> str:
     if problem_type:
         lines.append(f"PROBLEM TYPE: {problem_type}\n")
 
+    # ─── 0a. How often the yes/no result happens per group ───
+    rates = eda_summary.get("outcome_rates", [])
+    if rates:
+        lines.append("RESULT RATES BY GROUP (strongest link first):")
+        for r in rates[:6]:
+            lines.append("  - {} = {} by '{}': {}. Overall {}%.".format(
+                r["outcome_column"], r["outcome_value"], r["group_column"],
+                "; ".join("{} {} -> {}% ({} of {})".format(r["group_column"], g["value"], g["pct"], g["count"], g["size"])
+                          for g in r["groups"][:12]), r["overall_pct"]))
+        lines.append("")
+    coded = eda_summary.get("coded_columns", [])
+    if coded:
+        lines.append("NUMBER CODES (name the exact value, never 'higher' or 'lower'): " + ", ".join(map(str, coded)) + "\n")
+
     # ─── 0. Temporal / Monthly Performance Trends ───
     ts = eda_summary.get("time_series_analysis", {})
     if ts and ts.get("labels"):
         agg_word = "Total" if ts.get("agg") == "sum" else "Average"
-        lines.append(f"TEMPORAL PERFORMANCE ({ts['granularity'].upper()}LY {ts['measure_col']} via '{ts['time_col']}'):")
+        lines.append(f"PERFORMANCE BY {ts['granularity'].upper()} ({agg_word} {ts['measure_col']} via '{ts['time_col']}'):")
         lines.append(
             f"  - Peak {ts['granularity']}: '{ts['peak_period']}' ({agg_word} = {ts['peak_value']}) | "
             f"Lowest {ts['granularity']}: '{ts['low_period']}' ({agg_word} = {ts['low_value']})"
         )
         lines.append(
-            f"  - Net change ({ts['labels'][0]} -> {ts['labels'][-1]}): {ts['overall_change_pct']:+.1f}% | "
-            f"Cumulative {ts['measure_col']}: {ts.get('total_sum', 'N/A')}"
+            f"  - First period vs last period only ({ts['labels'][0]} -> {ts['labels'][-1]}): {ts['overall_change_pct']:+.1f}%. "
+            "This compares two periods; it does NOT mean a steady rise or decline."
+            + (f" | Total {ts['measure_col']} over all periods: {ts.get('total_sum', 'N/A')}" if ts.get("agg") == "sum" else "")
         )
-        period_pairs = ", ".join(f"{l}: {v}" for l, v in list(zip(ts["labels"], ts["values"]))[:12])
+        period_pairs = ", ".join(f"{l}: {v}" for l, v in zip(ts["labels"], ts["values"]))
         lines.append(f"  - Period breakdown: {period_pairs}\n")
 
     # ─── 1. Segment & Category Structure ───
@@ -112,6 +139,18 @@ def build_user_prompt(eda_summary: dict) -> str:
                     f"    * '{leader['name']}': {leader['count']} records ({leader['share_pct']}% share) — {metrics_str}"
                 )
             lines.append("")
+
+    # ─── 1b. Who leads on the main measure (not just on record count) ───
+    for bd in eda_summary.get("category_breakdowns", []):
+        if not bd.get("measure_labels"):
+            continue
+        word = "Total" if bd["agg"] == "sum" else "Average"
+        shares = bd.get("measure_share_pct") or [None] * len(bd["measure_labels"])
+        parts = [f"'{l}': {v}" + (f" ({s}% of total)" if s is not None else "")
+                 for l, v, s in zip(bd["measure_labels"], bd["measure_values"], shares)]
+        lines.append(f"{word.upper()} {bd['measure_col']} BY '{bd['column']}' (highest first): " + ", ".join(parts))
+    if eda_summary.get("category_breakdowns"):
+        lines.append("")
 
     # ─── 2. Dominant Multi-Attribute Combinations ───
     bundles = eda_summary.get("dominant_feature_bundles", [])
@@ -133,8 +172,10 @@ def build_user_prompt(eda_summary: dict) -> str:
                 f"  - When segmented by '{g['categorical_column']}', "
                 f"'{g['best_category']}' achieves the highest average {g['numeric_column']} "
                 f"({g['best_mean']}), while '{g['worst_category']}' records the lowest "
-                f"({g['worst_mean']}) — a {g['difference_pct']}% spread against overall mean of {g['overall_mean']} "
-                f"(evaluated across {g['n_groups']} verified groups)."
+                f"({g['worst_mean']})"
+                + (f" — '{g['best_category']}' is {g['difference_pct']}% higher ({g['ratio']} times '{g['worst_category']}')"
+                   if g.get("difference_pct") is not None else "")
+                + f". Overall mean {g['overall_mean']}, {g['n_groups']} groups compared."
             )
         lines.append("")
 
@@ -143,7 +184,7 @@ def build_user_prompt(eda_summary: dict) -> str:
     if highlights:
         notable = {k: v for k, v in highlights.items() if v.get("mean_median_gap_pct")}
         if notable:
-            lines.append("PRICING & DISTRIBUTION SKEWNESS (where median vs mean indicates luxury skew):")
+            lines.append("DISTRIBUTION SKEWNESS (where the mean and median differ):")
             for col, info in list(notable.items())[:5]:
                 col_mean = info.get("mean", eda_summary.get("descriptive_stats", {}).get(col, {}).get("mean", info.get("median", "N/A")))
                 lines.append(
@@ -161,6 +202,8 @@ def build_user_prompt(eda_summary: dict) -> str:
             lines.append("FEATURE COUPLINGS & PHYSICAL/ECONOMIC TRADE-OFFS (|r| >= 0.40):")
             for a, b, val in significant_pairs[:6]:
                 direction = "positive coupling" if val > 0 else "inverse trade-off"
+                if a in coded or b in coded:
+                    direction = f"as the number in {a} goes up, {b} tends to go {'up' if val > 0 else 'down'}"
                 lines.append(f"  - {a} & {b}: correlation = {val} ({direction})")
             lines.append("")
 
@@ -178,12 +221,20 @@ def build_user_prompt(eda_summary: dict) -> str:
     # ─── 7. Target Correlations (if supervised prediction target is designated) ───
     if target_col:
         strong_corrs = eda_summary.get("target_correlations_strongest", [])
-        strong_corrs = [x for x in strong_corrs if x[0] != target_col]
+        strong_corrs = [x for x in strong_corrs if x[0] != target_col and abs(x[1]) >= 0.1]
         if strong_corrs:
-            lines.append(f"PRIMARY INFLUENCERS ON TARGET '{target_col}':")
+            pos = eda_summary.get("target_positive_class")
+            goal = f"'{target_col}' = '{pos}'" if pos else f"'{target_col}'"
+            lines.append(f"NUMERIC FEATURES MOST ASSOCIATED WITH {goal}:")
+            rated = {r["group_column"] for r in rates if r["outcome_column"] == target_col}
             for col, val in strong_corrs[:5]:
-                direction = "positive correlation" if val > 0 else "inverse correlation"
-                lines.append(f"  - {col}: correlation = {val} ({direction})")
+                if col in rated:
+                    continue        # the exact rate of every value is given above, which cannot be misread
+                if pos:
+                    meaning = f"higher {col} goes with {'MORE' if val > 0 else 'FEWER'} {goal} records"
+                else:
+                    meaning = f"higher {col} goes with {'HIGHER' if val > 0 else 'LOWER'} {goal}"
+                lines.append(f"  - {col}: correlation = {val} ({meaning})")
             lines.append("")
 
     # ─── 8. Data Hygiene & Missing Field Blindspots ───
@@ -191,7 +242,7 @@ def build_user_prompt(eda_summary: dict) -> str:
     if missing:
         sorted_missing = sorted(missing.items(), key=lambda x: x[1]["pct"], reverse=True)
         if sorted_missing:
-            lines.append("DATA HYGIENE & MISSING VALUE GAPS:")
+            lines.append("MISSING VALUES IN THE ORIGINAL DATA (before cleaning):")
             for col, info in sorted_missing[:5]:
                 lines.append(f"  - {col}: {info['count']} missing records ({info['pct']}% of dataset)")
             lines.append("")
@@ -240,6 +291,112 @@ def _match_best_chart_id(item: dict, charts: list[dict]) -> str | None:
     return best_id if best_score > 0 else None
 
 
+def _card_text(card) -> str:
+    if not isinstance(card, dict):
+        return str(card)
+    return " ".join(str(v) for k, v in card.items() if k != "chart_id")
+
+
+def _misread_codes(text: str, coded_columns: list) -> list[str]:
+    """Phrases such as 'higher class' for a code column 'Pclass', where the reader cannot tell which end is meant."""
+    def is_code(word):
+        word = (word or "").lower()
+        stem = word[:-2] if word.endswith("sses") else word[:-1] if word.endswith("s") and not word.endswith("ss") else word
+        return len(stem) >= 4 and any(stem in str(c).lower() for c in coded_columns)
+
+    found = []
+    for m in re.finditer(r"\b(higher|lower|upper|highest|lowest)[- ]([a-z]+)(?:[- ]([a-z]+))?", text, re.I):
+        rank, first, second = m.groups()
+        if is_code(first):
+            found.append(f"{rank} {first}")
+        elif is_code(second) and not first.lower().endswith("s"):      # 'higher ticket class', not 'lower fares class'
+            found.append(f"{rank} {first} {second}")
+    return found
+
+
+def _rate_card(rate: dict) -> dict:
+    """An insight written by code from one outcome rate; used when the LLM leaves the strongest one out."""
+    top, low = max(rate["groups"], key=lambda g: g["pct"]), min(rate["groups"], key=lambda g: g["pct"])
+    col, result = rate["group_column"], f"{rate['outcome_column']} = {rate['outcome_value']}"
+    return {
+        "topic": f"{rate['outcome_column']} by {col}",
+        "headline": f"{result} for {top['pct']}% of {col} {top['value']}, but only {low['pct']}% of {col} {low['value']}",
+        "narrative": (f"That is {top['count']} of {top['size']} records for {col} {top['value']}, and {low['count']} of "
+                      f"{low['size']} for {col} {low['value']}. Across all records it is {rate['overall_pct']}%. "
+                      "This shows a link, not a cause."),
+        "takeaway": f"Look at {col} first when you want to understand {rate['outcome_column']}.",
+        "chart_id": "chart_rate_1",
+        "attributes_involved": [col, rate["outcome_column"]],
+    }
+
+
+def _ensure_top_rate(cards: list, eda_summary: dict) -> list:
+    """The strongest group difference must reach the user, whatever the LLM chose to write about."""
+    rates = eda_summary.get("outcome_rates") or []
+    if not rates:
+        return cards
+    pcts = [g["pct"] for g in rates[0]["groups"]]
+    for card in cards:
+        shown = extract_numbers(_card_text(card))
+        if all(any(abs(v - p) <= tol for v, tol, _ in shown) for p in (max(pcts), min(pcts))):
+            card["attributes_involved"] = [rates[0]["group_column"], rates[0]["outcome_column"]]
+            card["chart_id"] = "chart_rate_1"
+            return [card] + [c for c in cards if c is not card]
+    return [_rate_card(rates[0])] + cards
+
+
+def _enforce_grounding(parsed: dict, user_prompt: str, eda_summary: dict) -> dict:
+    """
+    Check every number the LLM wrote against the statistics it was given. If any is
+    unknown, ask once for a correction; remove insights that still contain one.
+    Counts go to eda_summary["grounding"] so the effect of this step can be measured.
+    """
+    def problems(p):
+        texts = [_card_text(c) for c in p.get("insights", [])] + [str(p.get("executive_summary", ""))]
+        return [find_ungrounded(t, user_prompt) for t in texts], sum(len(extract_numbers(t)) for t in texts)
+
+    bad, total = problems(parsed)
+    first_bad = [n for b in bad for n in b]
+    coded = eda_summary.get("coded_columns", [])
+    def misread(p):
+        return [w for c in p.get("insights", []) + [p.get("executive_summary", "")] for w in _misread_codes(_card_text(c), coded)]
+    unclear = misread(parsed)
+    report = {"numbers_checked": total, "ungrounded_in_first_draft": first_bad,
+              "corrected": False, "insights_removed": 0, "unclear_codes": unclear}
+
+    if first_bad or unclear:
+        request = ""
+        if first_bad:
+            request += (f"These numbers do not appear in the statistics above: {', '.join(first_bad)}. Replace each one with "
+                        "an exact number from the statistics, or describe it in words. ")
+        if unclear:
+            request += (f"These phrases are unclear because the column is a number code: {', '.join(unclear)}. Name the exact "
+                        "values instead, with the figures given for them. ")
+        try:
+            fixed = json.loads(call_llm(
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=(f"{user_prompt}\n\nYOUR PREVIOUS ANSWER:\n{json.dumps(parsed, ensure_ascii=False)}\n\n"
+                             f"{request}Return the full JSON again. Change nothing else."),
+                temperature=0.0, expect_json=True))
+            if fixed.get("insights"):
+                new_bad, _ = problems(fixed)
+                if (sum(map(len, new_bad)) <= len(first_bad)
+                        and sum(map(len, new_bad)) + len(misread(fixed)) < len(first_bad) + len(unclear)):
+                    parsed, bad = fixed, new_bad
+                    report["corrected"] = True
+        except Exception as e:
+            print(f"[Insight Agent] Correction request failed ({e}).")
+
+    cards = parsed.get("insights", [])
+    kept = [c for c, b in zip(cards, bad) if not b]
+    report["insights_removed"] = len(cards) - len(kept)
+    parsed = {**parsed, "insights": kept}
+    if bad[-1]:
+        parsed.pop("executive_summary", None)
+    eda_summary["grounding"] = report
+    return parsed
+
+
 def generate_insights(eda_summary: dict) -> list:
     """
     Calls the Insight Agent. Returns a list of structured humanized insight objects:
@@ -258,7 +415,7 @@ def generate_insights(eda_summary: dict) -> list:
             temperature=0.3,
             expect_json=True,
         )
-        parsed = json.loads(raw_response)
+        parsed = _enforce_grounding(json.loads(raw_response), user_prompt, eda_summary)
 
         if "executive_summary" in parsed:
             eda_summary["executive_summary"] = parsed["executive_summary"]
@@ -293,10 +450,10 @@ def generate_insights(eda_summary: dict) -> list:
                 card["chart_id"] = _match_best_chart_id(card, charts)
                 formatted.append(card)
 
-        return formatted
+        return _ensure_top_rate(formatted, eda_summary)
     except Exception as e:
         print(f"[Insight Agent] LLM call failed ({e}) — constructing dynamic fallback from computed statistics.")
-        return _build_dynamic_fallback(eda_summary)
+        return _ensure_top_rate(_build_dynamic_fallback(eda_summary), eda_summary)
 
 
 def _clean_headline(text: str) -> str:
@@ -322,7 +479,7 @@ def _build_dynamic_fallback(eda_summary: dict) -> list:
             "topic": "Temporal Performance",
             "headline": f"{ts['measure_col']} Peaks in {ts['peak_period']} ({ts['peak_value']:,.2f}) vs. Low in {ts['low_period']}",
             "narrative": (
-                f"Across {len(ts['labels'])} {ts['granularity']}ly periods tracked via '{ts['time_col']}', "
+                f"Across {len(ts['labels'])} {ts['granularity']} periods tracked via '{ts['time_col']}', "
                 f"{agg_word} {ts['measure_col']} reached its highest point in '{ts['peak_period']}' ({ts['peak_value']:,.2f}) "
                 f"and dipped to its lowest level in '{ts['low_period']}' ({ts['low_value']:,.2f}), "
                 f"reflecting a {ts['overall_change_pct']:+.1f}% net shift over the observed timeframe."
@@ -356,11 +513,11 @@ def _build_dynamic_fallback(eda_summary: dict) -> list:
         top_g = group_insights[0]
         findings.append({
             "topic": "Segment Disparity",
-            "headline": f"{top_g['difference_pct']}% {top_g['numeric_column']} Spread Between {top_g['best_category']} and {top_g['worst_category']}",
+            "headline": f"{top_g['best_category']} Has the Highest Average {top_g['numeric_column']}, {top_g['worst_category']} the Lowest",
             "narrative": (
                 f"When grouped by '{top_g['categorical_column']}', '{top_g['best_category']}' achieves the highest average "
                 f"{top_g['numeric_column']} at {top_g['best_mean']}, compared to '{top_g['worst_category']}' at {top_g['worst_mean']}. "
-                f"This reflects a {top_g['difference_pct']}% gap relative to the overall mean of {top_g['overall_mean']}."
+                f"The overall mean is {top_g['overall_mean']}."
             ),
             "takeaway": f"Examine what differentiates '{top_g['best_category']}' from '{top_g['worst_category']}' to close underperforming gaps.",
             "chart_id": _match_best_chart_id({"topic": "Segment Disparity", "headline": top_g["categorical_column"], "narrative": top_g["numeric_column"]}, charts),
@@ -371,11 +528,13 @@ def _build_dynamic_fallback(eda_summary: dict) -> list:
     top_pairs = eda_summary.get("correlations", {}).get("top_pairs", [])
     if strong_target and len(strong_target) >= 2:
         t_col = eda_summary.get("target_column", "target")
+        if eda_summary.get("target_positive_class"):
+            t_col = f"{t_col} = {eda_summary['target_positive_class']}"
         f1, r1 = strong_target[0]
         f2, r2 = strong_target[1]
         findings.append({
             "topic": "Predictive Drivers",
-            "headline": f"{f1} (r={r1}) and {f2} (r={r2}) Emerge as Primary Drivers of {t_col}",
+            "headline": f"{f1} (r={r1}) and {f2} (r={r2}) Are Most Associated With {t_col}",
             "narrative": (
                 f"Correlation analysis identifies '{f1}' (r = {r1}) and '{f2}' (r = {r2}) as the strongest numeric indicators "
                 f"associated with '{t_col}', showing clear directional coupling across the dataset."
@@ -399,11 +558,11 @@ def _build_dynamic_fallback(eda_summary: dict) -> list:
     # 4. Distribution asymmetry finding
     highlights = eda_summary.get("numeric_highlights", {})
     for col, info in highlights.items():
-        if info.get("mean_median_gap_pct", 0) > 15:
+        if (info.get("mean_median_gap_pct") or 0) > 15:
             col_mean = info.get("mean", eda_summary.get("descriptive_stats", {}).get(col, {}).get("mean", info.get("median", "N/A")))
             findings.append({
                 "topic": "Distribution Structure",
-                "headline": f"High-End Outliers Pull Average {col} {info.get('mean_median_gap_pct')}% Away From Median",
+                "headline": f"{'High' if info['mean'] > info['median'] else 'Low'} Values Pull Average {col} {info.get('mean_median_gap_pct')}% Away From Median",
                 "narrative": (
                     f"The median for '{col}' sits at {info.get('median', 'N/A')} while the mean reaches {col_mean}. "
                     f"Extreme values shift the average by {info.get('mean_median_gap_pct')}%, whereas the core 50% of records fall between {info.get('q25', 'N/A')} and {info.get('q75', 'N/A')}."
@@ -417,7 +576,7 @@ def _build_dynamic_fallback(eda_summary: dict) -> list:
     missing = eda_summary.get("missing_summary", {})
     if missing:
         top_miss = max(missing.items(), key=lambda x: x[1]["pct"])
-        if top_miss[1]["pct"] > 5:
+        if top_miss[1]["pct"] >= 5:
             findings.append({
                 "topic": "Data Integrity Risk",
                 "headline": f"Attribute '{top_miss[0]}' Missing in {top_miss[1]['pct']}% of Records",
@@ -453,9 +612,9 @@ if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    from ingestion import load_dataset, profile_dataset
-    from cleaning import generate_fixed_rule_plan, execute_cleaning_plan
-    from eda import compute_eda_summary
+    from core.ingestion import load_dataset, profile_dataset
+    from core.cleaning import generate_fixed_rule_plan, execute_cleaning_plan
+    from core.eda import compute_eda_summary
 
     dataset_path = sys.argv[1] if len(sys.argv) > 1 else "data/sample_datasets/breast_cancer_classification.csv"
     print(f"Loading dataset: {dataset_path}...")

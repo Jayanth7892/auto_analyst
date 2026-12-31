@@ -1,10 +1,9 @@
 pandas
 numpy
+scipy
 scikit-learn
-matplotlib
-seaborn
-plotly
-streamlit
+flask
+flask-cors
+openai
 python-dotenv
-crewai
-crewai-tools
+openpyxl

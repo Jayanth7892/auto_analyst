@@ -14,7 +14,7 @@ import os
 import json
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llm_client import call_llm
+from core.llm_client import call_llm
 
 SYSTEM_PROMPT_CLEANING = """You are an autonomous pipeline recovery specialist handling a Data Cleaning failure.
 A column cleaning transformation failed with an unexpected error. You will be given the stage, the error message, and context.
@@ -135,7 +135,7 @@ def apply_recovery_to_column(df, col: str, decision: dict):
 
 if __name__ == "__main__":
     import pandas as pd
-    from ingestion import load_dataset, profile_dataset
+    from core.ingestion import load_dataset, profile_dataset
 
     df = load_dataset("data/sample_datasets/broken_dataset.csv")
 

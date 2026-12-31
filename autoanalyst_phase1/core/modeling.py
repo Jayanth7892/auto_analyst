@@ -11,7 +11,10 @@ pattern already used in cleaning.py.
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import LabelEncoder
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
+from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.linear_model import LogisticRegression, LinearRegression
 from sklearn.ensemble import (
     RandomForestClassifier, RandomForestRegressor,
@@ -25,6 +28,12 @@ from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
     mean_absolute_error, mean_squared_error, r2_score,
 )
+
+from core.column_utils import date_columns, infer_problem_type, is_identifier, parse_dates
+
+# These compare distances or weights, so a column in lakhs would drown one in units.
+NEEDS_SCALING = {"Logistic Regression", "Linear Regression", "KNN", "SVM"}
+MAX_CATEGORIES = 50
 
 CLASSIFICATION_MODELS = {
     "Logistic Regression": LogisticRegression(max_iter=1000),
@@ -46,28 +55,69 @@ REGRESSION_MODELS = {
 
 
 def prepare_features(df: pd.DataFrame, target_col: str):
-    """One-hot encode categoricals, label-encode a categorical target if needed, and clean NaNs."""
-    # Drop rows where target itself is missing
+    """
+    Turn the cleaned table into model inputs.
+
+    Rows without a known target are dropped. ID columns are dropped (a model can only
+    memorise them), dates become year/month/weekday, and text with too many distinct
+    values is dropped instead of becoming hundreds of columns. Missing feature values
+    are filled later, inside each model's pipeline, using training rows only.
+    """
     clean_df = df.dropna(subset=[target_col]).copy()
     X = clean_df.drop(columns=[target_col])
     y = clean_df[target_col]
 
-    X = pd.get_dummies(X, drop_first=True)
+    for col in date_columns(X):
+        parsed = parse_dates(X[col])
+        X[f"{col}_year"], X[f"{col}_month"], X[f"{col}_weekday"] = (
+            parsed.dt.year, parsed.dt.month, parsed.dt.weekday)
+        X = X.drop(columns=[col])
 
-    # Impute any remaining NaNs in features
+    drop = []
     for col in X.columns:
-        if X[col].isnull().any():
-            if pd.api.types.is_numeric_dtype(X[col]):
-                X[col] = X[col].fillna(X[col].median())
-            else:
-                X[col] = X[col].fillna(0)
+        s = X[col]
+        if s.nunique(dropna=True) <= 1 or is_identifier(col, s):
+            drop.append(col)
+        elif not pd.api.types.is_numeric_dtype(s) and s.nunique() > MAX_CATEGORIES:
+            drop.append(col)
+    X = X.drop(columns=drop)
+    if X.shape[1] == 0:
+        raise ValueError("No usable feature columns are left after removing IDs, constants and free text.")
+
+    X = pd.get_dummies(X, drop_first=True).astype(float)
 
     label_encoder = None
-    if y.dtype == object or str(y.dtype) == "category":
+    if not pd.api.types.is_numeric_dtype(y) or pd.api.types.is_bool_dtype(y):
         label_encoder = LabelEncoder()
-        y = label_encoder.fit_transform(y.astype(str))
+        y = pd.Series(label_encoder.fit_transform(y.astype(str)), index=y.index)
 
     return X, y, label_encoder
+
+
+def split_data(X, y, problem_type, test_size):
+    """80/20 style split; for classes, keep the same class mix in both parts when possible."""
+    stratify = None
+    if problem_type == "classification":
+        counts = pd.Series(y).value_counts()
+        if counts.min() >= 2 and min(test_size, 1 - test_size) * len(y) >= len(counts):
+            stratify = y
+    return train_test_split(X, y, test_size=test_size, random_state=42, stratify=stratify)
+
+
+def build_model(name, registry):
+    """A fresh, unfitted copy, so simultaneous analyses never share a trained model."""
+    steps = [SimpleImputer(strategy="median", keep_empty_features=True)]
+    if name in NEEDS_SCALING:
+        steps.append(StandardScaler())
+    return make_pipeline(*steps, clone(registry[name]))
+
+
+def get_feature_importance(fitted, columns, top):
+    importances = getattr(fitted[-1], "feature_importances_", None)
+    if importances is None:
+        return None
+    pairs = zip(columns, [round(float(i), 4) for i in importances])
+    return sorted(pairs, key=lambda x: x[1], reverse=True)[:top]
 
 
 def _train_and_evaluate_one_model(name, model, X_train, X_test, y_train, y_test, problem_type):
@@ -105,55 +155,35 @@ def run_model_comparison(
     """
     from agents.recovery_agent import handle_error
 
-    # ─── Defensive Self-Correction: Validate target_col vs problem_type ───
-    y_raw = df[target_col].dropna()
-    is_numeric = pd.api.types.is_numeric_dtype(y_raw)
-    n_unique = y_raw.nunique()
-    is_float = pd.api.types.is_float_dtype(y_raw)
-
-    # If target is continuous but problem_type was specified as classification: auto-correct to regression!
-    if problem_type == "classification" and is_numeric and (is_float or n_unique > 20):
-        print(f"[Modeling Engine] Target '{target_col}' has continuous values ({n_unique} unique). Auto-correcting problem_type from 'classification' to 'regression'.")
-        problem_type = "regression"
-        remapped = []
-        for m in (models_to_run or []):
-            if m == "Logistic Regression":
-                remapped.append("Linear Regression")
-            elif m in REGRESSION_MODELS:
-                remapped.append(m)
-        models_to_run = remapped if remapped else list(REGRESSION_MODELS.keys())[:4]
-
-    elif problem_type == "regression" and (not is_numeric or n_unique <= 10):
-        print(f"[Modeling Engine] Target '{target_col}' has discrete classes ({n_unique} unique). Auto-correcting problem_type from 'regression' to 'classification'.")
-        problem_type = "classification"
-        remapped = []
-        for m in (models_to_run or []):
-            if m == "Linear Regression":
-                remapped.append("Logistic Regression")
-            elif m in CLASSIFICATION_MODELS:
-                remapped.append(m)
-        models_to_run = remapped if remapped else list(CLASSIFICATION_MODELS.keys())[:4]
+    # ─── Self-correction: does the requested problem type fit the target's values? ───
+    actual = infer_problem_type(df[target_col], problem_type)
+    if actual != problem_type:
+        print(f"[Modeling Engine] Target '{target_col}' does not fit '{problem_type}'. Using '{actual}'.")
+        problem_type = actual
+        swap = {"Logistic Regression": "Linear Regression"} if actual == "regression" else {"Linear Regression": "Logistic Regression"}
+        registry = REGRESSION_MODELS if actual == "regression" else CLASSIFICATION_MODELS
+        models_to_run = [m for m in (swap.get(m, m) for m in (models_to_run or [])) if m in registry] or list(registry)[:4]
 
     X, y, _ = prepare_features(df, target_col)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=42
-    )
+    X_train, X_test, y_train, y_test = split_data(X, y, problem_type, test_size)
 
     model_registry = CLASSIFICATION_MODELS if problem_type == "classification" else REGRESSION_MODELS
     selected = models_to_run if models_to_run else list(model_registry.keys())
 
     results = {}
     skipped_models = []
+    fitted = {}
 
     for name in selected:
         if name not in model_registry:
             continue
-        model = model_registry[name]
+        model = build_model(name, model_registry)
 
         try:
             results[name] = _train_and_evaluate_one_model(
                 name, model, X_train, X_test, y_train, y_test, problem_type
             )
+            fitted[name] = model
         except Exception as e:
             err_str = str(e).lower()
 
@@ -163,11 +193,12 @@ def run_model_comparison(
                 if alt_name in REGRESSION_MODELS:
                     try:
                         print(f"[Modeling Self-Healing] Auto-switching '{name}' to Regressor for continuous target '{target_col}'...")
-                        reg_model = REGRESSION_MODELS[alt_name]
+                        reg_model = build_model(alt_name, REGRESSION_MODELS)
                         results[alt_name] = _train_and_evaluate_one_model(
                             alt_name, reg_model, X_train, X_test, y_train, y_test, "regression"
                         )
                         problem_type = "regression"
+                        fitted[alt_name] = reg_model
                         continue
                     except Exception as e_reg:
                         e = e_reg
@@ -188,11 +219,12 @@ def run_model_comparison(
                 if alt_name in REGRESSION_MODELS:
                     try:
                         print(f"[Recovery Agent] Executing recovery action '{rec_action}': switched '{name}' to Regressor '{alt_name}'.")
-                        reg_model = REGRESSION_MODELS[alt_name]
+                        reg_model = build_model(alt_name, REGRESSION_MODELS)
                         results[alt_name] = _train_and_evaluate_one_model(
                             alt_name, reg_model, X_train, X_test, y_train, y_test, "regression"
                         )
                         problem_type = "regression"
+                        fitted[alt_name] = reg_model
                         continue
                     except Exception as e_reg:
                         e = e_reg
@@ -201,11 +233,12 @@ def run_model_comparison(
                 if alt_name in CLASSIFICATION_MODELS:
                     try:
                         print(f"[Recovery Agent] Executing recovery action '{rec_action}': switched '{name}' to Classifier '{alt_name}'.")
-                        clf_model = CLASSIFICATION_MODELS[alt_name]
+                        clf_model = build_model(alt_name, CLASSIFICATION_MODELS)
                         results[alt_name] = _train_and_evaluate_one_model(
                             alt_name, clf_model, X_train, X_test, y_train, y_test, "classification"
                         )
                         problem_type = "classification"
+                        fitted[alt_name] = clf_model
                         continue
                     except Exception as e_clf:
                         e = e_clf
@@ -227,21 +260,29 @@ def run_model_comparison(
             f"Skipped models: {skipped_models}"
         )
 
-    # pick the best model among the ones that succeeded
-    if problem_type == "classification":
-        best_model = max(results, key=lambda m: results[m]["f1_score"])
-    else:
-        best_model = max(results, key=lambda m: results[m]["r2_score"])
+    # If recovery switched the problem type midway, only compare like with like.
+    metric = "f1_score" if problem_type == "classification" else "r2_score"
+    results = {name: m for name, m in results.items() if metric in m}
 
-    # feature importance for the winning model, if available (tree-based)
-    feature_importance = None
-    winning_model = model_registry[best_model]
-    if hasattr(winning_model, "feature_importances_"):
-        importances = winning_model.feature_importances_
-        feature_importance = sorted(
-            zip(X.columns.tolist(), [round(float(i), 4) for i in importances]),
-            key=lambda x: x[1], reverse=True
-        )[:10]
+    # What would a "model" that ignores every feature score? Anything near this is useless.
+    dummy = DummyClassifier(strategy="most_frequent") if problem_type == "classification" else DummyRegressor()
+    baseline = _train_and_evaluate_one_model("Baseline", dummy, X_train, X_test, y_train, y_test, problem_type)
+
+    # pick the best model among the ones that succeeded
+    best_model = max(results, key=lambda m: results[m][metric])
+    if problem_type == "classification":
+        useful = results[best_model]["f1_score"] >= baseline["f1_score"] + 0.05
+    else:
+        useful = results[best_model]["r2_score"] >= 0.2
+
+    warning = None
+    if not useful:
+        warning = (f"No model predicts '{target_col}' reliably from these columns: the best one is barely "
+                   "better than guessing. Do not use it for decisions.")
+    elif len(X_test) < 30:
+        warning = (f"Scores come from only {len(X_test)} test rows, so they could change a lot with more data.")
+
+    feature_importance = get_feature_importance(fitted[best_model], X.columns.tolist(), 10)
 
     return {
         "problem_type": problem_type,
@@ -250,6 +291,9 @@ def run_model_comparison(
         "results": results,
         "best_model": best_model,
         "feature_importance": feature_importance,
+        "baseline": baseline,
+        "useful": bool(useful),
+        "warning": warning,
         "train_size": len(X_train),
         "test_size": len(X_test),
         "skipped_models": skipped_models,
@@ -310,27 +354,14 @@ def train_single_model(
         return None
 
     X, y, _ = prepare_features(df, target_col)
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=test_size, random_state=42
-    )
+    X_train, X_test, y_train, y_test = split_data(X, y, problem_type, test_size)
 
-    base_model = model_registry[matched_name]
-    try:
-        model = clone(base_model)
-    except Exception:
-        model = base_model
-
+    model = build_model(matched_name, model_registry)
     metrics = _train_and_evaluate_one_model(
         matched_name, model, X_train, X_test, y_train, y_test, problem_type
     )
 
-    fi = None
-    if hasattr(model, "feature_importances_"):
-        importances = model.feature_importances_
-        fi = sorted(
-            zip(X.columns.tolist(), [round(float(i), 4) for i in importances]),
-            key=lambda x: x[1], reverse=True
-        )[:5]
+    fi = get_feature_importance(model, X.columns.tolist(), 5)
 
     return {
         "model_name": matched_name,
@@ -361,8 +392,8 @@ def print_model_comparison(comparison: dict) -> None:
 
 
 if __name__ == "__main__":
-    from ingestion import load_dataset, profile_dataset
-    from cleaning import execute_cleaning_plan
+    from core.ingestion import load_dataset, profile_dataset
+    from core.cleaning import execute_cleaning_plan
     from agents.cleaning_agent import generate_agent_cleaning_plan
 
     df = load_dataset("data/sample_datasets/breast_cancer_classification.csv")

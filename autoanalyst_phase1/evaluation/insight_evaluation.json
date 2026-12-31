@@ -1,0 +1,200 @@
+{
+  "checks": [
+    {
+      "dataset": "store_sales",
+      "check": "Exact duplicate rows removed",
+      "passed": true,
+      "detail": "25"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "'Rs. 1,299' prices parsed to correct mean",
+      "passed": true,
+      "detail": "1127.45 vs true 1127.45"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Order ID not treated as a measurement",
+      "passed": true,
+      "detail": "numeric=['units_sold', 'unit_price', 'revenue', 'shipping_paid', 'delivery_days', 'rating']"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Peak month and its revenue correct",
+      "passed": true,
+      "detail": "2025-10 1222773.0 vs true 2025-10 1222773.0"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Lowest month and its revenue correct",
+      "passed": true,
+      "detail": "2025-02 237586.0 vs true 2025-02 237586.0"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Top region by revenue correct",
+      "passed": true,
+      "detail": "West vs true West"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Missing ratings (12%) reported to the Insight Agent",
+      "passed": true,
+      "detail": "{'rating': {'count': 144, 'pct': 12.0}, 'returned': {'count': 30, 'pct': 2.5}}"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Filled-in ratings do not distort averages or correlations",
+      "passed": true,
+      "detail": "mean 3.489 vs 3.489, r -0.877 vs -0.877"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Column 'shipping_paid' not mistaken for an ID",
+      "passed": true,
+      "detail": "['delivery_days', 'rating', 'revenue', 'shipping_paid', 'unit_price', 'units_sold']"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Results are valid JSON for the browser",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Direction 'slow delivery -> returned' is correct and stated",
+      "passed": true,
+      "detail": "r=0.68, stated for class=Yes, true r with 'Yes'=0.680"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "Model does not learn from invented (imputed) labels",
+      "passed": true,
+      "detail": "trained/tested on 1170 rows, truly labelled 1170, best Logistic Regression {'accuracy': 0.8333, 'precision': 0.8318, 'recall': 0.8333, 'f1_score': 0.8322}"
+    },
+    {
+      "dataset": "store_sales",
+      "check": "0/1 target treated as yes/no, not as a quantity",
+      "passed": true,
+      "detail": "classification, class=1"
+    },
+    {
+      "dataset": "houses",
+      "check": "'Q1'..'Q4' stays a category",
+      "passed": true,
+      "detail": "['locality', 'sale_quarter']"
+    },
+    {
+      "dataset": "houses",
+      "check": "Known-formula price is learnable (R2 >= 0.95)",
+      "passed": true,
+      "detail": "Linear Regression {'mae': 326748.1349, 'rmse': 408431.0546, 'r2_score': 0.9918, 'r2': 0.9918}"
+    },
+    {
+      "dataset": "houses",
+      "check": "Scale-sensitive KNN gets a fair chance (R2 >= 0.80)",
+      "passed": true,
+      "detail": "{'mae': 811422.1571, 'rmse': 1043099.5178, 'r2_score': 0.9464, 'r2': 0.9464}"
+    },
+    {
+      "dataset": "houses",
+      "check": "Missing prices not imputed as training answers",
+      "passed": true,
+      "detail": "560 vs 560"
+    },
+    {
+      "dataset": "edge_cases",
+      "check": "Empty/constant/true-false columns give valid JSON",
+      "passed": true,
+      "detail": "ok"
+    },
+    {
+      "dataset": "edge_cases",
+      "check": "Mixed '500g' and '1.5kg' not silently mixed up",
+      "passed": true,
+      "detail": "max/min=8.00, true 8.0"
+    }
+  ],
+  "llm_runs": [
+    {
+      "run": 1,
+      "written_by": "LLM",
+      "numbers_total": 38,
+      "numbers_ungrounded": [],
+      "grounding_pct": 100.0,
+      "first_draft_ungrounded": [],
+      "insights_removed": 0,
+      "planted_found": {
+        "October is the peak month": true,
+        "February is the weakest month": true,
+        "West leads on revenue": true,
+        "Electronics has the highest prices": true,
+        "Slow delivery goes with returns or low ratings": true,
+        "12% of ratings are missing": true
+      },
+      "recall_pct": 100.0,
+      "coverage_pct": 90.9,
+      "executive_summary": "The 1,200‑record dataset spans 2025 with revenue heavily concentrated in the Electronics category (68.4% of total) and the West region (44.8% of total). October 2025 produced the highest monthly revenue while the distribution of revenue is strongly right‑skewed, and longer delivery times together with lower ratings are the strongest numeric signals of a returned order. Missing ratings (12%) and a dominant Grocery segment (37.6%) represent key data‑quality considerations.",
+      "insights": [
+        {
+          "topic": "Monthly Performance",
+          "headline": "October 2025 drives peak monthly revenue",
+          "narrative": "The month of 2025‑10 recorded total revenue of 1,222,773.0, the highest among all months, while 2025‑02 posted the lowest at 237,586.0. Across the full year the sum of monthly revenue reached 7,463,262.0, and the comparison of the first period to the last period shows a 24.2% decline.",
+          "takeaway": "Prioritize inventory and marketing focus for the October period and investigate causes of the February dip.",
+          "chart_id": "chart_temporal_bar",
+          "attributes_involved": [
+            "revenue"
+          ]
+        },
+        {
+          "topic": "Segment Positioning",
+          "headline": "West region supplies nearly half of total revenue",
+          "narrative": "The West region contributed 3,343,479.0 revenue, representing 44.8% of the overall 7,463,262.0, while the East region delivered the smallest share at 1,121,640.0 (15.0%). The West also leads in average units sold (7.5) and average revenue per record (8,684.4) compared with the South’s 4.3 units and 5,245.2 average revenue.",
+          "takeaway": "Allocate additional sales resources to the West while developing growth strategies for the East to balance regional performance.",
+          "chart_id": "chart_cat_bar_1",
+          "attributes_involved": [
+            "region",
+            "units_sold",
+            "revenue"
+          ]
+        },
+        {
+          "topic": "Category Leadership",
+          "headline": "Electronics dominates revenue and commands premium pricing",
+          "narrative": "Electronics generated 5,102,070.0 revenue, accounting for 68.4% of total, far outpacing Clothing (23.7%) and Grocery (8.0%). The average unit price in Electronics is 2,389.155, which is 856.6% higher than Grocery’s 249.765, reflecting a ten‑fold price differential.",
+          "takeaway": "Leverage the high‑margin Electronics segment for profitability while exploring pricing strategies to uplift Grocery sales.",
+          "chart_id": "chart_cat_pie",
+          "attributes_involved": [
+            "category",
+            "unit_price",
+            "revenue"
+          ]
+        },
+        {
+          "topic": "Pricing Distribution",
+          "headline": "Revenue distribution is heavily right‑skewed",
+          "narrative": "The mean revenue of 6,219.385 exceeds the median of 3,514.0 by 43.5%, indicating that a small number of high‑value transactions lift the average. The inter‑quartile range spans 1,450.0 to 9,026.0, confirming that the central 50% of orders lie well below the mean.",
+          "takeaway": "Implement outlier‑aware modeling techniques to prevent extreme values from biasing predictive models.",
+          "chart_id": "chart_numeric_hist",
+          "attributes_involved": [
+            "order_id",
+            "order_date",
+            "revenue"
+          ]
+        },
+        {
+          "topic": "Predictive Drivers",
+          "headline": "Longer delivery times and lower ratings are linked to returns",
+          "narrative": "Delivery_days shows a positive correlation of 0.68 with returned = Yes, meaning longer deliveries accompany more returns, while rating exhibits a negative correlation of -0.62, indicating lower customer ratings accompany returns. These are the strongest numeric associations with the return outcome.",
+          "takeaway": "Reduce delivery lead times and monitor post‑purchase ratings to lower the likelihood of returns.",
+          "chart_id": "chart_target_corr_bar",
+          "attributes_involved": [
+            "delivery_days",
+            "rating",
+            "returned"
+          ]
+        }
+      ]
+    }
+  ]
+}

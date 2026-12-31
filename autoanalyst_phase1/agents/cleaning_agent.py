@@ -6,7 +6,7 @@ import sys
 import os
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llm_client import call_llm
+from core.llm_client import call_llm
 
 SYSTEM_PROMPT = """You are a data cleaning strategist. You will be given a
 profile of a dataset's columns (dtype, inferred type, null percentage,
@@ -88,8 +88,8 @@ if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    from ingestion import load_dataset, profile_dataset
-    from cleaning import execute_cleaning_plan, print_cleaning_log
+    from core.ingestion import load_dataset, profile_dataset
+    from core.cleaning import execute_cleaning_plan, print_cleaning_log
 
     dataset_path = sys.argv[1] if len(sys.argv) > 1 else "data/sample_datasets/breast_cancer_classification.csv"
     print(f"Loading dataset: {dataset_path}...")

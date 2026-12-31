@@ -1,0 +1,168 @@
+{
+ "insights": [
+  {
+   "topic": "Segment Share",
+   "headline": "Oppo dominates record volume while Realme holds a modest share",
+   "narrative": "Oppo accounts for 12.6% of the 915 records, the largest proportion among all companies. Realme represents 7.5% of records, the smallest share among the listed top segments. This disparity highlights concentration of data around a few manufacturers.",
+   "takeaway": "Prioritize deeper analysis on Oppo models and consider expanding data collection for under\u2011represented brands like Realme.",
+   "chart_id": "chart_cat_pie",
+   "attributes_involved": [
+    "Model Name"
+   ],
+   "topic_group": "Manufacturer Record Share"
+  },
+  {
+   "topic": "Temporal Performance",
+   "headline": "Average launched price in Pakistan surged to a 2023 high",
+   "narrative": "The average price reached 140,400.31 in 2023, the highest among all years, whereas the lowest average of 24,999.0 occurred in 2014. The overall period increase from 2014 to 2025 is reported as +243.3%. These figures illustrate a substantial upward movement over the observed timeframe.",
+   "takeaway": "Investigate market factors driving the 2023 price peak to inform pricing strategy for upcoming releases.",
+   "chart_id": "chart_temporal_bar",
+   "attributes_involved": [
+    "Launched Price (Pakistan)",
+    "Launched Price (India)",
+    "Launched Price (China)",
+    "Launched Price (USA)",
+    "Launched Price (Dubai)",
+    "Launched Year"
+   ],
+   "topic_group": "Pakistan Price Trend"
+  },
+  {
+   "topic": "Price Distribution Skewness",
+   "headline": "Mean launched price in Pakistan exceeds median, indicating outlier influence",
+   "narrative": "For Pakistan, the median launched price is 89,999.0 while the mean is 126,559.21, a gap of 28.9%. The inter\u2011quartile range spans from 54,999.0 to 179,999.0, showing that the central 50% of models sit well below the average. This pattern confirms that a minority of high\u2011priced phones lift the overall mean.",
+   "takeaway": "When benchmarking pricing, rely on median or IQR values to avoid distortion from extreme outliers.",
+   "chart_id": "chart_numeric_hist",
+   "attributes_involved": [
+    "Model Name",
+    "Launched Price (Pakistan)",
+    "Launched Price (India)",
+    "Launched Price (China)",
+    "Launched Price (USA)",
+    "Launched Price (Dubai)"
+   ],
+   "topic_group": "Price Distribution Outliers"
+  },
+  {
+   "topic": "Physical Attribute Coupling",
+   "headline": "Mobile weight and screen size move together with a very strong correlation",
+   "narrative": "The correlation coefficient between Mobile Weight and Screen Size is 0.976, indicating a near\u2011perfect positive relationship. As devices become heavier, their screens tend to be larger, reflecting a design trade\u2011off between size and portability. This coupling is the strongest numeric relationship identified in the dataset.",
+   "takeaway": "Design teams should balance weight and screen size to meet target user preferences without compromising ergonomics.",
+   "chart_id": "chart_scatter_corr",
+   "attributes_involved": [
+    "Mobile Weight",
+    "Screen Size"
+   ],
+   "topic_group": "Weight and Screen Correlation"
+  },
+  {
+   "topic": "Data Integrity",
+   "headline": "Front\u2011camera field contains notable missing values",
+   "narrative": "Front Camera has 50 missing entries, representing 5.46% of the dataset, while Screen Size, RAM, and Launched Price (Pakistan) have less than 1% missing each. The higher missing rate for Front Camera could affect analyses that involve camera specifications. Addressing these gaps will improve model reliability.",
+   "takeaway": "Prioritize data collection or imputation for Front Camera to enhance completeness of feature\u2011level insights.",
+   "chart_id": "chart_temporal_bar",
+   "attributes_involved": [
+    "Model Name",
+    "RAM",
+    "Front Camera",
+    "Screen Size",
+    "Launched Price (Pakistan)",
+    "Launched Price (India)",
+    "Launched Price (China)",
+    "Launched Price (USA)",
+    "Launched Price (Dubai)"
+   ],
+   "topic_group": "Front Camera Missing Data"
+  }
+ ],
+ "summary": "The mobile dataset spans 915 models across 19 manufacturers, showing a sharp rise in average launched price in Pakistan from 2014 to a 2023 peak, while price distributions are heavily right\u2011skewed. Company share is uneven, with Oppo leading, and strong physical attribute couplings suggest design trade\u2011offs; missing front\u2011camera data warrants attention.",
+ "topics": [
+  {
+   "name": "Manufacturer Record Share",
+   "total_count": 1,
+   "insight_indices": [
+    0
+   ],
+   "subtopics": [
+    {
+     "name": "Segment Share",
+     "count": 1,
+     "insight_indices": [
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Pakistan Price Trend",
+   "total_count": 1,
+   "insight_indices": [
+    1
+   ],
+   "subtopics": [
+    {
+     "name": "Temporal Performance",
+     "count": 1,
+     "insight_indices": [
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Price Distribution Outliers",
+   "total_count": 1,
+   "insight_indices": [
+    2
+   ],
+   "subtopics": [
+    {
+     "name": "Price Distribution Skewness",
+     "count": 1,
+     "insight_indices": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Weight and Screen Correlation",
+   "total_count": 1,
+   "insight_indices": [
+    3
+   ],
+   "subtopics": [
+    {
+     "name": "Physical Attribute Coupling",
+     "count": 1,
+     "insight_indices": [
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Front Camera Missing Data",
+   "total_count": 1,
+   "insight_indices": [
+    4
+   ],
+   "subtopics": [
+    {
+     "name": "Data Integrity",
+     "count": 1,
+     "insight_indices": [
+      4
+     ]
+    }
+   ]
+  }
+ ],
+ "grounding": {
+  "numbers_checked": 26,
+  "ungrounded_in_first_draft": [],
+  "corrected": false,
+  "insights_removed": 0,
+  "unclear_codes": []
+ }
+}
